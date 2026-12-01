@@ -3,18 +3,30 @@
 // Page numbers stay absolute (offset = page * 180), including mixed boundary pages.
 // Anchor offsets are card-top pixels relative to the viewport; positions are grid-relative.
 // The host owns scroll/resize scheduling. Timeline badges/headers belong to card().
-// Overview previews use the same fixed density targets, aligned to the top-left.
-// Keep the API bound explicit; a normal 4K window needs only 28–42 preview albums.
-function overviewPreviewGeometry(available, preset, gap = 19) {
-  const width = Math.max(1, Number(available) || 1),
-    target = Math.min(width, Math.max(1, Number(preset) || 166)),
-    spacing = Math.max(0, Number(gap) || 0),
-    columns = Math.max(1, Math.floor((width + spacing) / (target + spacing)));
-  return {
-    columns,
-    width: target,
-    limit: Math.min(500, columns * 2)
-  };
+// Both canvases distribute the remainder instead of leaving an empty right strip.
+// The numeric density remains a target; only the rendered width is fitted.
+function fittedCardGeometry(available, preset, gap = 19, previousColumns = 0) {
+  const finite = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback),
+    width = Math.max(1, finite(available, 1)),
+    target = Math.max(1, finite(preset, 166)),
+    spacing = Math.max(0, finite(gap, 19)),
+    pitch = target + spacing,
+    maxColumns = Math.max(1, Math.floor((width + spacing) / (spacing + 1))),
+    previous = Math.trunc(finite(previousColumns, 0));
+  let columns = Math.max(1, Math.min(maxColumns, Math.round((width + spacing) / pitch)));
+  // Retain a column count across two CSS pixels around a resize threshold.
+  // Callers discard this history whenever the route, density or gap changes.
+  if (
+    previous >= 1 &&
+    previous <= maxColumns &&
+    Math.abs(width + spacing - previous * pitch) <= pitch / 2 + 2
+  )
+    columns = previous;
+  return { columns, width: (width - (columns - 1) * spacing) / columns };
+}
+function overviewPreviewGeometry(available, preset, gap = 19, previousColumns = 0) {
+  const geometry = fittedCardGeometry(available, preset, gap, previousColumns);
+  return { ...geometry, limit: Math.min(500, geometry.columns * 2) };
 }
 let overviewPreviewController;
 function renderOverviewPreview(preview, parent, version) {
@@ -51,13 +63,20 @@ function createOverviewPreviewController() {
           (parseFloat(styles.borderLeftWidth) || 0) -
           (parseFloat(styles.borderRightWidth) || 0)
       ),
+      target = parseFloat(root.getPropertyValue('--card-width')) || S.settings.density,
+      gap = parseFloat(styles.columnGap) || 19,
+      key = [entry.version, target, gap].join('/'),
       geometry = overviewPreviewGeometry(
         available,
-        parseFloat(root.getPropertyValue('--card-width')) || S.settings.density,
-        parseFloat(styles.columnGap) || 19
+        target,
+        gap,
+        entry.geometryKey === key ? entry.geometry?.columns : 0
       );
     preview.dataset.previewColumns = String(geometry.columns);
     preview.dataset.previewLimit = String(geometry.limit);
+    if (preview.style.getPropertyValue('--preview-columns') !== String(geometry.columns))
+      preview.style.setProperty('--preview-columns', String(geometry.columns));
+    entry.geometryKey = key;
     entry.geometry = geometry;
     return geometry;
   }
@@ -201,6 +220,79 @@ function createOverviewPreviewController() {
     }
   };
 }
+function createCoverWarmer() {
+  const entries = new Map();
+  let queue = [],
+    generation = 0;
+  const release = (entry) => {
+    entry.image.onload = entry.image.onerror = null;
+    entry.image.src = '';
+  };
+  function pump() {
+    if (typeof Image !== 'function') return;
+    let active = [...entries.values()].filter((entry) => !entry.done).length;
+    while (active < 4 && queue.length) {
+      const src = queue.shift(),
+        image = new Image(),
+        epoch = generation,
+        entry = { image, done: false };
+      entries.set(src, entry);
+      active++;
+      image.decoding = 'async';
+      image.fetchPriority = 'low';
+      const finish = () => {
+        if (epoch !== generation || entries.get(src) !== entry) return;
+        entry.done = true;
+        pump();
+      };
+      image.onerror = () => {
+        entries.delete(src);
+        release(entry);
+        pump();
+      };
+      image.onload = () => {
+        if (typeof image.decode === 'function')
+          image
+            .decode()
+            .catch(() => {})
+            .then(finish);
+        else finish();
+      };
+      image.src = src;
+    }
+  }
+  return {
+    update(nodes, width) {
+      // At most 64 covers / 24 MiB estimated RGBA, including queued work.
+      const wanted = new Set();
+      let bytes = 0;
+      for (const node of nodes) {
+        if (node.kind === 'video') continue;
+        const src = thumb(node, width),
+          tier = Number(/[?&]size=(\d+)/.exec(src)?.[1]) || 1024,
+          // The thumbnail worker allows portrait output up to size × size*1400/1024.
+          reservedBytes = tier * Math.round((tier * 1400) / 1024) * 4;
+        if (wanted.has(src)) continue;
+        if (wanted.size >= 64 || bytes + reservedBytes > 24 * 1024 * 1024) break;
+        wanted.add(src);
+        bytes += reservedBytes;
+      }
+      for (const [src, entry] of entries)
+        if (!wanted.has(src)) {
+          entries.delete(src);
+          release(entry);
+        }
+      queue = [...wanted].filter((src) => !entries.has(src));
+      pump();
+    },
+    clear() {
+      generation++;
+      queue = [];
+      for (const entry of entries.values()) release(entry);
+      entries.clear();
+    }
+  };
+}
 function createVirtualGrid() {
   const PAGE = 180,
     MEDIA_GAP = 8,
@@ -211,6 +303,11 @@ function createVirtualGrid() {
     NAVIGATION_VIEWS = 2,
     NAVIGATION_CARDS = 180,
     NAVIGATION_PAGES = 7,
+    // Detached decoded cards: current route only, LRU plus 48 MiB RGBA budget.
+    recycledCards = new Map(),
+    coverWarmer = createCoverWarmer(),
+    RECYCLED_LIMIT = 96,
+    RECYCLED_BYTES = 48 * 1024 * 1024,
     navigationCache = new Map(),
     heights = new Map(),
     loaded = new Set(),
@@ -224,6 +321,8 @@ function createVirtualGrid() {
     restoredGeometry = false,
     keys = [],
     stamp = '',
+    fitKey = '',
+    pageAnchor = null,
     dirty = true,
     pageVersion = 0,
     refreshVersion = 0,
@@ -282,6 +381,7 @@ function createVirtualGrid() {
         total: this.total,
         folders: this.folders,
         stamp,
+        fitKey,
         dirty,
         firstMedia,
         lastPage,
@@ -334,6 +434,7 @@ function createVirtualGrid() {
       for (const page of saved.loaded) loaded.add(page);
       ({
         stamp,
+        fitKey,
         dirty,
         firstMedia,
         lastPage,
@@ -364,6 +465,8 @@ function createVirtualGrid() {
       return vp.scrollTop;
     },
     invalidateNavigationCache() {
+      recycledCards.clear();
+      coverWarmer.clear();
       navigationCache.clear();
       committedKey = null;
       navigationEpoch++;
@@ -395,6 +498,8 @@ function createVirtualGrid() {
       this.items.clear();
       this.loading.clear();
       this.cards.clear();
+      recycledCards.clear();
+      coverWarmer.clear();
       heights.clear();
       loaded.clear();
       failed.clear();
@@ -404,6 +509,7 @@ function createVirtualGrid() {
       this.args = null;
       this.active = false;
       stamp = '';
+      fitKey = '';
       dirty = true;
       keys = [];
       extent = retainedExtent = 0;
@@ -413,6 +519,8 @@ function createVirtualGrid() {
       el.style.overflowAnchor = 'none';
     },
     hide() {
+      recycledCards.clear();
+      coverWarmer.clear();
       this.active = false;
       for (const request of this.loading.values()) request.controller.abort();
       this.loading.clear();
@@ -620,7 +728,9 @@ function createVirtualGrid() {
                   Math.min(total - 1, anchor.index + (anchor.index >= oldFolders ? delta : 0))
                 );
         dirty = true;
-        draw(total ? anchor : null, latest);
+        // Metadata can change the media/folder gutter; keep the old pixel anchor,
+        // but measure the new canvas after committing that metadata.
+        draw(total ? anchor : null, measure());
         if (epoch === navigationEpoch) validatedNavigationEpoch = epoch;
         return total;
       })();
@@ -684,6 +794,36 @@ function createVirtualGrid() {
       return request.promise;
     }
   };
+  function retainDecodedCard(index, button) {
+    const node = grid.items.get(index),
+      image = button.querySelector('img');
+    // Never retain pending requests, retry timers or video decoder work.
+    if (!node || !image?.complete || !image.naturalWidth || node.kind === 'video') return;
+    const src = image.getAttribute('src'),
+      tier = Number(/[?&]size=(\d+)/.exec(src || '')?.[1]) || 1024,
+      bytes = Math.max(tier * tier, image.naturalWidth * image.naturalHeight) * 4;
+    if (bytes > RECYCLED_BYTES) return;
+    recycledCards.delete(String(node.id));
+    recycledCards.set(String(node.id), { button, node: { ...node }, index, src, bytes });
+    let total = [...recycledCards.values()].reduce((sum, entry) => sum + entry.bytes, 0);
+    while (recycledCards.size > RECYCLED_LIMIT || total > RECYCLED_BYTES) {
+      const key = recycledCards.keys().next().value;
+      total -= recycledCards.get(key).bytes;
+      recycledCards.delete(key);
+    }
+  }
+  function reuseDecodedCard(node, width, index) {
+    const key = String(node.id),
+      entry = recycledCards.get(key);
+    if (!entry) return null;
+    recycledCards.delete(key);
+    const identity = (src) => src?.replace(/&p=1(?=&|$)/g, '');
+    return entry.index === index &&
+      sameCardData(entry.node, node) &&
+      identity(entry.src) === identity(thumb(node, width))
+      ? entry.button
+      : null;
+  }
   function sameCardData(previous, next) {
     const a = { ...previous },
       b = { ...next };
@@ -700,7 +840,12 @@ function createVirtualGrid() {
   function applyPages(results) {
     if (!results.size) return;
     const m = measure(),
-      anchor = grid.total ? refreshAnchor(m) : null,
+      continuing =
+        pageAnchor &&
+        pageAnchor.version === grid.version &&
+        pageAnchor.scroll === m.scroll &&
+        pageAnchor.signature === signature(m),
+      anchor = continuing ? { ...pageAnchor.anchor } : grid.total ? refreshAnchor(m) : null,
       anchorNode = anchor && grid.items.get(anchor.index),
       previousCards = new Map();
     if (!grid.total) {
@@ -744,12 +889,29 @@ function createVirtualGrid() {
     }
     for (const { b } of previousCards.values()) b.remove();
     dirty = true;
-    draw(anchor, m);
+    // The first page establishes the mode, so its gutter must be measured now.
+    draw(anchor, measure());
+    // Adjacent page replies can change which skeleton is nearest the reading line.
+    // Keep the first anchor until this pending window settles, unless the user
+    // scrolls, changes geometry or navigates in between replies.
+    pageAnchor =
+      anchor && grid.loading.size > 1
+        ? {
+            anchor: { ...anchor },
+            scroll: m.vp.scrollTop,
+            signature: signature(measure()),
+            version: grid.version
+          }
+        : null;
   }
   function measure() {
     const el = $('#virtual-grid'),
       vp = $('#viewport'),
-      scroll = vp.scrollTop;
+      scroll = vp.scrollTop,
+      edge = (grid.total > grid.folders ? MEDIA_GAP : FOLDER_GAP) + 4 + 'px';
+    // Set the mode's gutter before reading the available canvas width.
+    if (vp.style.getPropertyValue('--browse-edge-space') !== edge)
+      vp.style.setProperty('--browse-edge-space', edge);
     const viewportTop = vp.getBoundingClientRect().top,
       origin = el.getBoundingClientRect().top - viewportTop + scroll;
     return {
@@ -862,11 +1024,11 @@ function createVirtualGrid() {
     dirty = true;
     const preset = Math.max(1, Number(S.settings.density) || 166);
     grid.gap = grid.total > grid.folders ? MEDIA_GAP : FOLDER_GAP;
-    // The scrollport already reserves the visible sidebar and its window-edge
-    // spacing. Keep every column at that left edge; an incomplete column leaves
-    // its remainder on the right without changing the requested card width.
-    grid.cols = Math.max(1, Math.floor((m.width + grid.gap) / (preset + grid.gap)));
-    grid.width = Math.min(m.width, preset);
+    const key = [committedKey, preset, grid.gap].join('/'),
+      geometry = fittedCardGeometry(m.width, preset, grid.gap, fitKey === key ? grid.cols : 0);
+    fitKey = key;
+    grid.cols = geometry.columns;
+    grid.width = geometry.width;
     grid.offsetX = 0;
     mediaCols = grid.cols;
     const ratio =
@@ -988,9 +1150,14 @@ function createVirtualGrid() {
     }
     return lo;
   }
+  function coverOverscan(m) {
+    // Warm two screens in either direction before covers enter the viewport.
+    // A pixel ceiling bounds live DOM/decode work even on very tall displays.
+    return Math.min(2400, Math.max(720, m.height * 2));
+  }
   function visiblePages(m) {
     const pages = new Set(),
-      overscan = Math.min(360, m.height / 2),
+      overscan = coverOverscan(m),
       start = Math.max(0, m.top - overscan),
       end = m.top + m.height + overscan;
     if (start < folderBottom && grid.folders) {
@@ -1060,7 +1227,7 @@ function createVirtualGrid() {
       ? Math.max(extent, m.top + m.height)
       : Math.max(extent, Math.min(retainedExtent, m.top + m.height));
     const pages = visiblePages(m),
-      overscan = Math.min(360, m.height / 2),
+      overscan = Math.min(1200, Math.max(360, m.height)),
       start = Math.max(0, m.top - overscan),
       end = m.top + m.height + overscan,
       visible = [];
@@ -1106,6 +1273,7 @@ function createVirtualGrid() {
     if (anchor) m.vp.scrollTop = m.scroll;
     for (const [index, b] of grid.cards)
       if (!keep.has(index)) {
+        retainDecodedCard(index, b);
         b.remove();
         grid.cards.delete(index);
       }
@@ -1122,7 +1290,11 @@ function createVirtualGrid() {
         b?.remove();
         const position = grid.getPosition(index),
           inViewport = position.top + position.height > m.top && position.top < m.top + m.height;
-        b = card(n, index, false, grid.previewThumbWidth || grid.width, inViewport);
+        b =
+          reuseDecodedCard(n, grid.previewThumbWidth || grid.width, index) ||
+          card(n, index, false, grid.previewThumbWidth || grid.width, inViewport);
+        b.dataset.index = index;
+        cardLayouts.delete(b); // Reinserted cards must join this frame's DOM ordering pass.
         grid.cards.set(index, b);
         m.el.append(b);
       } else if (!b) {
@@ -1219,6 +1391,20 @@ function createVirtualGrid() {
       }
       before = b;
     }
+    const warmStart = Math.max(0, m.top - coverOverscan(m)),
+      warmEnd = m.top + m.height + coverOverscan(m),
+      candidates = [];
+    for (const [index, node] of grid.items) {
+      if (keep.has(index)) continue;
+      const position = grid.getPosition(index);
+      if (position.top + position.height > warmStart && position.top < warmEnd)
+        candidates.push({ node, distance: Math.abs(position.top - (m.top + m.height / 2)) });
+    }
+    candidates.sort((a, b) => a.distance - b.distance);
+    coverWarmer.update(
+      candidates.map((entry) => entry.node),
+      grid.previewThumbWidth || grid.width
+    );
     for (const page of pages)
       if (!loaded.has(page) && !failed.has(page) && !grid.loading.has(page)) grid.fetchPage(page);
   }

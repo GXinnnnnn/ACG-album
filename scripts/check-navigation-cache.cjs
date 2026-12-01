@@ -288,12 +288,15 @@ async function launch() {
   });
   ownedChild = app.process();
   const identity = await app.evaluate(({ app, net, session, ipcMain }) => {
-    const calls = { active: [], completed: [] };
+    const calls = { active: [], completed: [], handlers: [] };
     global.__navigationIPC = calls;
-    for (const [channel, original] of [...ipcMain._invokeHandlers]) {
-      if (!channel.startsWith('library:')) continue;
-      ipcMain.removeHandler(channel);
-      ipcMain.handle(channel, async (event, args) => {
+    // Playwright can attach before whenReady registers the library handlers.
+    // Observe both existing and future registrations so restart timing cannot
+    // leave the entire second session unobserved.
+    const originalHandle = ipcMain.handle;
+    ipcMain.handle = function (channel, original) {
+      if (!channel.startsWith('library:')) return originalHandle.call(this, channel, original);
+      const observed = async (event, args) => {
         const row = { method: channel.slice(8), started: Date.now() };
         if (row.method === 'list') row.args = { ...args };
         calls.active.push(row);
@@ -320,7 +323,15 @@ async function launch() {
           calls.active.splice(calls.active.indexOf(row), 1);
           calls.completed.push(row);
         }
-      });
+      };
+      const registered = originalHandle.call(this, channel, observed);
+      calls.handlers.push({ channel, at: Date.now() });
+      return registered;
+    };
+    for (const [channel, original] of [...ipcMain._invokeHandlers]) {
+      if (!channel.startsWith('library:')) continue;
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, original);
     }
     const blocked = [];
     global.__navigationRemote = blocked;
@@ -393,6 +404,16 @@ async function launch() {
     await window.dispose();
   }
   await settle();
+  identity.ipcObservation = await app.evaluate(() => ({
+    handlers: global.__navigationIPC.handlers.map((row) => row.channel),
+    initResponses: global.__navigationIPC.completed.filter((row) => row.method === 'init').length
+  }));
+  assert.ok(identity.ipcObservation.handlers.includes('library:list'));
+  assert.ok(identity.ipcObservation.handlers.includes('library:init'));
+  assert.ok(
+    identity.ipcObservation.initResponses > 0,
+    'The IPC observer must record settle() init responses before navigation assertions'
+  );
   return identity;
 }
 async function installProbe() {
@@ -831,29 +852,50 @@ async function navigationRoundTrip(label, requestedScroll) {
 async function resizeSameTier() {
   const before = await captureParent(),
     window = await app.browserWindow(page),
-    bounds = await window.evaluate((w) => w.getBounds());
+    bounds = await window.evaluate((w) => w.getBounds()),
+    anchor = await page.evaluate(() => {
+      const anchor = grid.captureAnchor();
+      return { ...anchor, id: grid.items.get(anchor.index)?.id };
+    });
   try {
     await window.evaluate((w, width) => w.setBounds({ width }), Math.max(980, bounds.width - 180));
     await settle();
     await loadedImages();
     const resizedBounds = await window.evaluate((w) => w.getBounds());
     assert.notEqual(resizedBounds.width, bounds.width, 'The real native window width must change');
-    const result = await page.evaluate(() => {
+    const result = await page.evaluate((anchor) => {
       const probe = window.__navigationProbe,
-        wall = document.querySelector('#virtual-grid');
-      const common = probe.compare().rows.filter((row) => row.sameImage);
+        wall = document.querySelector('#virtual-grid'),
+        viewport = document.querySelector('#viewport'),
+        mountedIds = new Set([...grid.cards.values()].map((card) => card.dataset.id)),
+        common = probe.compare().rows.filter((row) => mountedIds.has(row.id)),
+        anchorCard = grid.cards.get(anchor.index);
       return {
         common,
         width: grid.width,
         cols: grid.cols,
+        gap: grid.gap,
+        density: S.settings.density,
+        dpr: devicePixelRatio,
         wallWidth: wall.clientWidth,
+        anchor: {
+          id: grid.items.get(anchor.index)?.id,
+          connected: Boolean(anchorCard?.isConnected),
+          offset: anchorCard
+            ? anchorCard.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+            : null
+        },
         tier: [...grid.cards.values()].map(
           (card) => /[?&]size=(\d+)/.exec(card.querySelector('img')?.getAttribute('src') || '')?.[1]
         )
       };
-    });
+    }, anchor);
     assert.ok(result.common.length > 0, 'Resize retains at least one original visible image');
     for (const row of result.common) {
+      assert.equal(row.sameButton, true, `Resize retains the original button ${row.id}`);
+      assert.equal(row.sameImage, true, `Resize retains the decoded image ${row.id}`);
+      assert.equal(row.connected, true);
+      assert.equal(row.complete, true);
       assert.equal(row.srcSame, true);
       assert.equal(row.srcAssignments, 0);
     }
@@ -863,12 +905,38 @@ async function resizeSameTier() {
       before.geometry.wallWidth,
       'Native resize must change the actual grid layout width'
     );
-    assert.equal(
-      result.width,
-      before.geometry.cardWidth,
-      'This scenario keeps the density width and thumbnail tier unchanged'
+    assert.ok(Number.isInteger(result.cols) && result.cols > 0);
+    assert.ok(
+      Math.abs(result.width * result.cols + (result.cols - 1) * result.gap - result.wallWidth) <
+        1e-8,
+      'Fitted card widths and gaps exactly fill the resized canvas'
     );
-    return { before, bounds, resizedBounds, result };
+    assert.ok(
+      result.cols === 1 ||
+        Math.abs(result.wallWidth + result.gap - result.cols * (result.density + result.gap)) <=
+          (result.density + result.gap) / 2 + 2,
+      'The fitted column count follows target density within the two-pixel resize hysteresis'
+    );
+    assert.notEqual(result.width, before.geometry.cardWidth, 'Native resize refits the card width');
+    assert.equal(result.dpr, before.geometry.dpr, 'This scenario keeps the display DPR unchanged');
+    const tierFor = (width, dpr) => {
+      const desired = width * dpr * 1.3;
+      return desired <= 512 ? '512' : desired <= 768 ? '768' : '1024';
+    };
+    const expectedTier = tierFor(before.geometry.cardWidth, before.geometry.dpr);
+    assert.equal(
+      tierFor(result.width, result.dpr),
+      expectedTier,
+      'Fitted resize stays in the same tier'
+    );
+    assert.ok(result.tier.length > 0 && result.tier.every((tier) => tier === expectedTier));
+    assert.equal(result.anchor.id, anchor.id, 'Resize retains the same reading item');
+    assert.equal(result.anchor.connected, true, 'The reading anchor remains mounted');
+    assert.ok(
+      Math.abs(result.anchor.offset - anchor.offset) <= 1,
+      'Resize retains the reading anchor within native scroll quantization'
+    );
+    return { before, bounds, resizedBounds, anchor, result };
   } finally {
     await window.evaluate((w, bounds) => w.setBounds(bounds), bounds);
     await window.dispose();

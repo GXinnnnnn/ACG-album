@@ -36,6 +36,7 @@ async function sourceSnapshot() {
   }
   await walk(path.join(root, 'src'));
   await walk(path.join(root, 'docs'));
+  await walk(path.join(root, 'build')); // Native wizard scripts and artwork are release inputs.
   for (const file of ['package.json', 'README.md', 'LICENSE'])
     rows.push({ file, sha256: await digest(path.join(root, file)) });
   return rows.sort((a, b) => a.file.localeCompare(b.file));

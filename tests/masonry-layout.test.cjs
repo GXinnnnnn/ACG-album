@@ -57,7 +57,16 @@ function element(id, document) {
   return node;
 }
 async function fixture(folders, media, width = 1180, density = 222, dpr = 1, key = null) {
-  const viewport = { scrollTop: 0, clientHeight: 800, getBoundingClientRect: () => ({ top: 0 }) };
+  const viewportStyle = new Map();
+  const viewport = {
+    scrollTop: 0,
+    clientHeight: 800,
+    style: {
+      getPropertyValue: (name) => viewportStyle.get(name) || '',
+      setProperty: (name, value) => viewportStyle.set(name, String(value))
+    },
+    getBoundingClientRect: () => ({ top: 0 })
+  };
   const document = { activeElement: null, createElement: () => element(null, document) };
   const wall = {
     clientWidth: width,
@@ -318,12 +327,12 @@ test('unvisited pages preserve equal-height column phase through deep gaps witho
     f.nodes.set(index, { ...f.make(index), width: 166, height: 166 });
   await grid.refreshVisible();
   const calls = f.calls.length,
-    step = 166 + 48 + 8;
+    step = grid.width + 48 + grid.gap;
   for (const index of [180, 181, 359, 360, 500000, 599999]) {
     const p = grid.getPosition(index);
     assert.ok(Math.abs(p.top - Math.floor(index / grid.cols) * step) < 0.001);
-    assert.equal(p.left, grid.offsetX + (index % grid.cols) * (166 + 8));
-    assert.equal(p.height, 166 + 48);
+    assert.equal(p.left, grid.offsetX + (index % grid.cols) * (grid.width + grid.gap));
+    assert.equal(p.height, grid.width + 48);
   }
   assert.equal(f.calls.length, calls, 'Geometry lookup never requests predecessors');
   grid.reset();
@@ -477,7 +486,11 @@ test('identical 180-row refreshes retain visible media/folder DOM, decoded sourc
     if (!folders) {
       for (let i = 0; i < 180; i++) f.nodes.set(i, { ...f.make(i), width: 300, height: 450 });
       await grid.refreshVisible();
-      assert.equal(grid.cards.size, 15);
+      assert.equal(
+        grid.cards.size,
+        grid.cols * Math.ceil(1600 / (grid.width * 1.5 + 48 + 8)),
+        '800px viewport plus one 800px screen mounts exactly the intersecting rows'
+      );
     }
     const previous = new Map(grid.cards),
       count = created.length,
@@ -561,13 +574,32 @@ test('refreshes retain the toolbar-visible anchor through folder insertion, dele
   await f.settle();
   viewport.scrollTop = 10766;
   grid.render();
-  assert.equal(grid.captureAnchor(0).index, 197, 'The covered top line selects another media card');
-  assert.equal(
-    grid.captureAnchor(116).index,
-    199,
-    'Display policy selects the visible reading anchor'
+  const covered = grid.captureAnchor(0),
+    reading = grid.captureAnchor(116);
+  assert.notEqual(
+    covered.index,
+    reading.index,
+    'Toolbar clearance selects a distinct reading card'
   );
-  assert.ok(Math.abs(grid.getPosition(199).top - 10610.74) < 1e-8);
+  for (const [clearance, anchor] of [
+    [0, covered],
+    [116, reading]
+  ]) {
+    const position = grid.getPosition(anchor.index),
+      screenTop = position.top + 219.59375 - viewport.scrollTop;
+    assert.equal(position.width, (wall.clientWidth - (grid.cols - 1) * 8) / grid.cols);
+    assert.ok(Math.abs(anchor.offset - screenTop) < 1e-8);
+    assert.ok(screenTop + position.height > clearance && screenTop < viewport.clientHeight);
+    for (let index = 0; index < grid.total; index++) {
+      const p = grid.getPosition(index),
+        top = p.top + 219.59375 - viewport.scrollTop;
+      if (top + p.height > clearance && top < viewport.clientHeight)
+        assert.ok(
+          Math.abs(screenTop - clearance) <= Math.abs(top - clearance) + 1e-8,
+          'The reading anchor is the nearest intersecting card to its visible line'
+        );
+    }
+  }
 
   function remember() {
     const anchor = grid.captureAnchor(116),
@@ -1059,12 +1091,12 @@ test('an empty resize before an asynchronous list response selects the final lay
     grid.layout();
     assert.equal(grid.total, 0);
     assert.equal(grid.gap, 19);
-    assert.equal(grid.cols, 8);
+    assert.equal(grid.cols, Math.round((wall.clientWidth + 19) / (186 + 19)));
     release();
     await loading;
     await f.settle();
     const gap = media ? 8 : 19,
-      expectedColumns = Math.floor((wall.clientWidth + gap) / (186 + gap)),
+      expectedColumns = Math.round((wall.clientWidth + gap) / (186 + gap)),
       modelRight = Math.max(
         ...Array.from({ length: grid.total }, (_, i) => {
           const p = grid.getPosition(i);
@@ -1087,7 +1119,8 @@ test('an empty resize before an asynchronous list response selects the final lay
     );
     assert.equal(grid.gap, gap);
     assert.equal(grid.cols, expectedColumns);
-    const expectedRight = grid.offsetX + expectedColumns * 186 + (expectedColumns - 1) * gap;
+    const expectedRight = wall.clientWidth;
+    assert.equal(grid.width, (wall.clientWidth - (expectedColumns - 1) * gap) / expectedColumns);
     assert.ok(Math.abs(modelRight - expectedRight) < 0.001);
     assert.ok(Math.abs(domRight - expectedRight) < 0.001);
     assert.ok(expectedRight <= wall.clientWidth);
@@ -1095,7 +1128,7 @@ test('an empty resize before an asynchronous list response selects the final lay
   }
 });
 
-test('left-aligned loaded cards and unvisited placeholders stay fixed through remainder-only resize and retain pixel anchors', async () => {
+test('loaded cards and unvisited placeholders fit resized columns and retain pixel anchors', async () => {
   for (const dpr of [1, 1.25, 1.5, 2]) {
     const f = await fixture(179, 900, 970, 166, dpr),
       { grid, wall, viewport } = f;
@@ -1107,7 +1140,8 @@ test('left-aligned loaded cards and unvisited placeholders stay fixed through re
       source = image.src,
       writes = image.writes.length,
       before = [179, 180, 359, 1000].map((index) => grid.getPosition(index)),
-      oldColumns = grid.cols;
+      oldColumns = grid.cols,
+      oldWidth = grid.width;
     wall.clientWidth += 13;
     grid.render();
     await f.settle();
@@ -1115,9 +1149,11 @@ test('left-aligned loaded cards and unvisited placeholders stay fixed through re
     assert.equal(grid.offsetX, 0);
     for (const [i, index] of [179, 180, 359, 1000].entries()) {
       const after = grid.getPosition(index);
-      assert.equal(after.top, before[i].top);
-      assert.equal(after.height, before[i].height);
-      assert.equal(after.left, before[i].left);
+      assert.equal(after.width, oldWidth + 13 / oldColumns);
+      assert.ok(after.top > before[i].top, 'Resized widths reflow loaded and estimated rows');
+      assert.ok(after.height > before[i].height);
+      const column = Math.round(before[i].left / (oldWidth + grid.gap));
+      assert.ok(Math.abs(after.left - column * (grid.width + grid.gap)) < 1e-8);
     }
     assert.equal(grid.cards.get(anchor.index), card);
     assert.equal(card.querySelector('img'), image);
@@ -1131,7 +1167,7 @@ test('left-aligned loaded cards and unvisited placeholders stay fixed through re
     grid.render();
     await f.settle();
     assert.ok(grid.cols < oldColumns);
-    assert.equal(grid.width, 166);
+    assert.equal(grid.width, (wall.clientWidth - (grid.cols - 1) * grid.gap) / grid.cols);
     assert.ok(
       Math.abs(
         grid.getPosition(reflowAnchor.index).top - viewport.scrollTop - reflowAnchor.offset
@@ -1142,7 +1178,7 @@ test('left-aligned loaded cards and unvisited placeholders stay fixed through re
   }
 });
 
-test('continuous card width starts at the left edge, leaves only right remainder and clamps to narrow widths', async () => {
+test('fitted card widths fill the canvas with exact gaps and clamp to narrow widths', async () => {
   for (const width of [96, 120, 700, 1180, 3448, 3840])
     for (const density of [120, 124, 135, 150, 155, 165, 188, 191, 192, 222, 297, 360])
       for (const [folders, media] of [
@@ -1153,26 +1189,26 @@ test('continuous card width starts at the left edge, leaves only right remainder
         const f = await fixture(folders, media, width, density),
           { grid } = f,
           gap = media ? 8 : 19,
-          columns = Math.max(1, Math.floor((width + gap) / (density + gap)));
+          columns = Math.max(1, Math.round((width + gap) / (density + gap)));
         assert.equal(grid.cols, columns);
         assert.equal(grid.gap, gap);
-        const occupied = columns * Math.min(width, density) + (columns - 1) * gap,
-          remainder = width - occupied;
+        const fittedWidth = (width - (columns - 1) * gap) / columns;
+        assert.equal(grid.width, fittedWidth);
         assert.equal(grid.offsetX, 0);
-        assert.ok(remainder >= 0);
+        assert.ok(grid.width >= 1);
         for (let column = 0; column < columns; column++) {
           const p = grid.getPosition(column);
-          assert.ok(Math.abs(p.width - Math.min(width, density)) < 0.001);
+          assert.ok(Math.abs(p.width - fittedWidth) < 0.001);
           assert.ok(Math.abs(p.left - column * (grid.width + gap)) < 0.001);
           assert.ok(p.left + p.width <= width + 0.001);
           if (column === columns - 1) {
             assert.ok(
-              Math.abs(width - p.left - p.width - remainder) < 0.001,
-              'All incomplete-column remainder stays at the right edge'
+              Math.abs(width - p.left - p.width) < 0.001,
+              'The final column fills the right edge'
             );
             assert.ok(
-              remainder < density + gap,
-              'The right remainder cannot fit another requested card'
+              Math.abs((width + gap) / (density + gap) - columns) <= 0.5 || columns === 1,
+              'Column count is nearest the requested density'
             );
           }
         }
@@ -1225,7 +1261,7 @@ test('extreme images and videos cap total height at twice a same-width folder fo
     }
 });
 
-test('window resize keeps requested card width, DOM and thumbnail tier stable', async () => {
+test('window resize fits card width while preserving DOM and thumbnail tier', async () => {
   const f = await fixture(0, 180, 1180, 158, 2),
     { grid, wall, viewport } = f,
     b = grid.cards.get(0),
@@ -1235,7 +1271,8 @@ test('window resize keeps requested card width, DOM and thumbnail tier stable', 
   wall.clientWidth = 820;
   grid.render();
   await f.settle();
-  assert.equal(grid.width, 158);
+  assert.equal(grid.cols, 5);
+  assert.equal(grid.width, (820 - 4 * 8) / 5);
   assert.equal(grid.cards.get(0), b);
   assert.match(image.src, /size=512/);
   assert.equal(image.writes.length, 1);
@@ -1407,9 +1444,13 @@ test('window-edge viewport keeps absolute first-screen positions and virtualizes
       edge.settings.density = 222;
       edge.grid.layout(false);
       edge.grid.restoreAnchor(anchor.index, anchor.offset);
-      assert.equal(
-        edgeOrigin + edge.grid.getPosition(anchor.index).top - edge.viewport.scrollTop,
-        anchor.offset
+      assert.ok(
+        Math.abs(
+          edgeOrigin +
+            edge.grid.getPosition(anchor.index).top -
+            edge.viewport.scrollTop -
+            anchor.offset
+        ) < 1e-8
       );
       assert.ok(edge.grid.cards.size < edge.grid.total);
       assert.deepEqual(edge.errors, []);
@@ -1519,11 +1560,12 @@ test('navigation restore remeasures density, width and DPR while preserving the 
   context.window.devicePixelRatio = 2;
   context.S.loadVersion = 3;
   assert.notEqual(grid.restore('parent', 3), null);
-  assert.equal(grid.width, 300);
-  assert.equal(grid.cols, 2);
+  assert.equal(grid.cols, 3);
+  assert.equal(grid.width, (900 - 2 * 19) / 3);
   assert.equal(grid.cards.get(anchor.index), b);
   assert.equal(grid.getPosition(anchor.index).top - viewport.scrollTop, anchor.offset);
-  assert.match(image.src, /size=1024/);
+  assert.ok(grid.width * 2 * 1.3 > 512 && grid.width * 2 * 1.3 <= 768);
+  assert.match(image.src, /size=768/);
   assert.equal(
     image.writes.length,
     writes + 1,
@@ -1743,8 +1785,9 @@ test('responsive medium reflows an unchanged canvas while saved numeric densitie
     listeners.get('resize')();
     const expected = saved ?? spec.cardPresets(2560)[1];
     assert.equal(f.settings.density, expected);
-    assert.equal(f.grid.width, expected, 'Applied medium and rendered width stay in sync');
-    assert.equal(f.grid.cols, Math.floor((f.wall.clientWidth + 8) / (expected + 8)));
+    assert.equal(f.grid.cols, Math.round((f.wall.clientWidth + 8) / (expected + 8)));
+    assert.equal(f.grid.width, (f.wall.clientWidth - (f.grid.cols - 1) * 8) / f.grid.cols);
+    assert.equal(f.grid.getPosition(0).width, f.grid.width);
     assert.equal(f.grid.getPosition(0).left, 0);
     assert.equal(f.grid.cards.get(0), first, 'Reflow preserves the decoded card');
     assert.equal(image.writes.length, writes, 'Same thumbnail tier keeps its source');
@@ -1775,5 +1818,66 @@ test('navigation enforces a shared 180-card budget and falls back for oversized 
   assert.ok(grid.cards.size > 180);
   assert.equal(grid.retain('large'), false);
   assert.equal(grid.restore('large', 4), null);
+  grid.reset();
+});
+
+test('fitted columns retain two-pixel resize hysteresis and reset it for density changes', async () => {
+  const f = await fixture(0, 180, 1140, 200),
+    { grid, wall, settings } = f;
+  assert.equal(grid.cols, 6);
+  // For gap=8, the 5/6-column midpoint is 1136px; retain history through ±2px.
+  for (const [width, columns] of [
+    [1135, 6],
+    [1134, 6],
+    [1133, 5],
+    [1137, 5],
+    [1138, 5],
+    [1139, 6]
+  ]) {
+    wall.clientWidth = width;
+    grid.render();
+    await f.settle();
+    assert.equal(grid.cols, columns);
+    assert.equal(grid.getPosition(columns - 1).width, grid.width);
+    const last = grid.getPosition(columns - 1);
+    assert.ok(Math.abs(last.left + last.width - width) < 1e-8);
+  }
+  settings.density = 201;
+  grid.render();
+  assert.equal(grid.cols, 5, 'A density change discards resize history');
+  grid.reset();
+});
+
+test('user scrolling between adjacent page replies supersedes the pending placeholder anchor', async () => {
+  const f = await fixture(0, 6000, 1180, 166),
+    { grid, context, viewport } = f,
+    pending = new Map(),
+    api = context.api;
+  context.api = (command, args) =>
+    new Promise((resolve) => {
+      pending.set(args.offset / 180, async () => resolve(await api(command, args)));
+    });
+  grid.restoreAnchor(5579, 96);
+  assert.ok(pending.size >= 2, 'Deep jump requests adjacent pages concurrently');
+  const [page, release] = pending.entries().next().value,
+    first = grid.loading.get(page).promise;
+  pending.delete(page);
+  await release();
+  await first;
+  viewport.scrollTop += 137;
+  grid.render();
+  const anchor = grid.captureAnchor();
+  for (let batch = 0; batch < 12 && pending.size; batch++) {
+    const releases = [...pending.values()],
+      requests = [...grid.loading.values()].map((r) => r.promise);
+    pending.clear();
+    await Promise.all(releases.map((reply) => reply()));
+    await Promise.all(requests);
+  }
+  await f.settle();
+  assert.ok(
+    Math.abs(grid.getPosition(anchor.index).top - viewport.scrollTop - anchor.offset) < 0.001,
+    'Later replies retain the new user-selected pixel anchor'
+  );
   grid.reset();
 });

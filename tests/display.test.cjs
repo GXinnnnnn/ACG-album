@@ -108,11 +108,11 @@ function fixture(width = 3840, dpr = 1) {
   };
 }
 
-test('card presets select 135/165/192 and retain explicit legacy and custom widths', async () => {
+test('card presets select 120/155/196 and retain explicit legacy and custom widths', async () => {
   const f = fixture();
   const presets = vm.runInContext('cardDisplayPresets.map((preset) => preset.width)', f.context);
-  assert.deepEqual([...presets], [135, 165, 192]);
-  for (const width of [135, 165, 192, 128, 166, 195, 222, 267.5]) {
+  assert.deepEqual([...presets], [120, 155, 196]);
+  for (const width of [120, 155, 196, 135, 165, 192, 128, 166, 195, 222, 267.5]) {
     await f.context.changeDisplaySetting('density', width);
     assert.equal(f.settings.density, width);
     assert.equal(
@@ -123,7 +123,7 @@ test('card presets select 135/165/192 and retain explicit legacy and custom widt
       f.buttons
         .filter((button) => button.attributes['aria-pressed'] === 'true')
         .map((button) => Number(button.dataset.density)),
-      [135, 165, 192].includes(width) ? [width] : []
+      [120, 155, 196].includes(width) ? [width] : []
     );
   }
 });
@@ -132,7 +132,7 @@ test('responsive preset selection uses CSS viewport widths without multiplying D
   for (const [width, expected] of [
     [1920, [120, 155, 191]],
     [2560, [124, 150, 188]],
-    [3840, [135, 165, 192]]
+    [3840, [120, 155, 196]]
   ]) {
     for (const dpr of [1, 1.25, 1.5, 2]) {
       const f = fixture(width, dpr);
@@ -142,13 +142,14 @@ test('responsive preset selection uses CSS viewport widths without multiplying D
         f.buttons.map((button) => Number(button.dataset.density)),
         expected
       );
-      assert.equal(f.styles.get('--card-base-size'), expected[1] + 'px');
-      assert.equal(f.styles.get('--card-scale'), String(186 / expected[1]));
+      assert.equal(f.styles.get('--card-base-size'), spec.cardScaleBase(width) + 'px');
+      assert.equal(f.styles.get('--card-scale'), String(186 / spec.cardScaleBase(width)));
       for (const [index, density] of expected.entries()) {
         await f.context.changeDisplaySetting('density', density);
         assert.equal(f.settings.density, density);
         assert.equal(f.buttons[index].attributes['aria-pressed'], 'true');
-        assert.equal(f.dataset.cardSize, ['compact', 'standard', 'large'][index]);
+        const legacy = spec.legacyCardPresets(width).indexOf(density);
+        assert.equal(f.dataset.cardSize, ['compact', 'standard', 'large'][legacy] || 'standard');
       }
     }
   }
@@ -232,8 +233,14 @@ function summaryReader(f, response) {
     renderSummaryStats() {},
     updateSidebar() {},
     renderSourceStatus() {},
+    // This fixture exercises the legacy global controller. Scoped directory
+    // persistence and restoration have their own browse-density integration suite.
+    browseDensityMemory: { beginRead() {}, hydrate() {}, cancelRead() {}, snapshot: () => ({}) },
+    legacyBrowseDensity: undefined,
+    restoreBrowseDensity() {},
     api: () => response.promise
   });
+  f.context.window.albumWallpaper = { snapshot: () => 0, mergeSummary: (value) => value };
   vm.runInContext(app.slice(start, end), f.context);
   return f.context.loadSummary;
 }
@@ -252,7 +259,7 @@ test('an unconfigured profile follows medium across initial widths and native wi
         const medium = spec.cardPresets(restoredWidth)[1];
         assert.equal(f.settings.density, medium);
         assert.equal(f.styles.get('--card-width'), medium + 'px');
-        assert.equal(f.styles.get('--card-scale'), '1');
+        assert.equal(f.styles.get('--card-scale'), String(medium / spec.cardScaleBase(restoredWidth)));
         assert.equal(f.buttons[1].attributes['aria-pressed'], 'true');
         assert.equal(f.settings.densityConfigured, false);
       }

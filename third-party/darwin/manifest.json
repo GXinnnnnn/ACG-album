@@ -1,0 +1,44 @@
+[
+  {
+    "path": "patches/glib-without-gregex.patch",
+    "url": "https://gist.githubusercontent.com/kleisauke/284d685efa00908da99ea6afbaaf39ae/raw/bdad5489a61c217850631571caf57f5db6ea8b2c/glib-without-gregex.patch",
+    "bytes": 7759,
+    "sha256": "b1f2930a11292e529de137c7eb723850e0cc0969b1a2b0358196389312acd272"
+  },
+  {
+    "path": "patches/aom-nasm.patch",
+    "url": "https://github.com/m-ab-s/aom/commit/6d2b7f71b98bfa28e372b1f2d85f137280bdb3de.patch",
+    "bytes": 1557,
+    "sha256": "9905702d2be0d790ca9a47752f2e6f84b37e085f43c58e1d2dd66896e9fd5694"
+  },
+  {
+    "path": "patches/highway-sve.patch",
+    "url": "https://github.com/google/highway/commit/ad48f2bf298bac247288c8399a5c0e9a40ed8246.patch",
+    "bytes": 953,
+    "sha256": "6ce65c4a6e90a4293da81cd3e932e81fd7ac77f31058143241ca9b8dd085098c"
+  },
+  {
+    "path": "patches/libvips-cpp-soversion.patch",
+    "url": "https://gist.githubusercontent.com/lovell/313a6901e9db1bf285f2a1f1180499e4/raw/3988223c7dfa4d22745d9392034b0117abef1446/libvips-cpp-soversion.patch",
+    "bytes": 514,
+    "sha256": "256b7d6f8c973bb53b20cff5171c7117d6b35d3aa4e72d22cb906f4fe1e2c890"
+  },
+  {
+    "path": "patches/vips-heifsave-disable-hbr.patch",
+    "url": "https://raw.githubusercontent.com/libvips/build-win64-mxe/v8.17.3/build/patches/vips-8-heifsave-disable-hbr-support.patch",
+    "bytes": 2574,
+    "sha256": "59a547c12915bc2670c37ff88200ebe74fe70aacce6e20b7069157a0d6a098c8"
+  },
+  {
+    "path": "sources/gvdb-2b42fc75f09dbe1cd1057580b5782b08f2dcb400.tar.gz",
+    "url": "https://codeload.github.com/GNOME/gvdb/tar.gz/2b42fc75f09dbe1cd1057580b5782b08f2dcb400",
+    "bytes": 24716,
+    "sha256": "069a00aa1fc893f18423602f4e095583be5a220429f6e8a58d70511490b4b019"
+  },
+  {
+    "path": "sources/rust-src-nightly-2025-11-01.tar.xz",
+    "url": "https://static.rust-lang.org/dist/2025-11-01/rust-src-nightly.tar.xz",
+    "bytes": 3532240,
+    "sha256": "cbb745bda29c7f4b66218778c11c21c70180d0a2a4c7cc28d2244d65f45e9487"
+  }
+]

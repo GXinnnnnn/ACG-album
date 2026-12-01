@@ -18,7 +18,7 @@ const script = new vm.Script(source.slice(busyStart, busyEnd) + source.slice(sta
 });
 const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ reducedMotion = false } = {}) {
+function harness({ reducedMotion = false, startup = false } = {}) {
   const elements = new Map();
   const timers = new Map();
   const requests = [];
@@ -132,6 +132,7 @@ function harness({ reducedMotion = false } = {}) {
     elements.set(selector, element());
   elements.get('#progress-bar').parentElement = element();
   const context = vm.createContext({
+    window: {},
     $: (selector) => elements.get(selector) || null,
     $$: (selectors) =>
       selectors
@@ -173,6 +174,16 @@ function harness({ reducedMotion = false } = {}) {
     }
   });
   script.runInContext(context);
+  if (startup) {
+    context.S.roots = [{ id: 'root', rootStatus: { status: 'online' } }];
+    for (const selector of ['#source-status', '#startup-status', '#startup-retry', '#startup-cancel'])
+      elements.set(selector, element());
+    vm.runInContext(source.slice(source.indexOf('let startupTaskSnapshot ='),
+      source.indexOf('function scheduleStartupResume()')), context);
+    vm.runInContext(source.slice(source.indexOf('const rootProbeRequests ='),
+      source.indexOf('async function probeBrowseSource')), context);
+    context.applyTaskSnapshot({ known: true, busy: true, scan: { status: 'running' } });
+  }
   return {
     context,
     requests,
@@ -449,6 +460,25 @@ test('unknown workload motion restarts after pause and other maintenance progres
   assert.equal(h.get('#progress-title').textContent, '正在整理文件名称排序');
   assert.equal(h.get('#progress-directory').hidden, true);
   assert.equal(h.get('#progress-path').textContent, '升级一次');
+});
+
+test('real startup renderer remains mutation-free throughout repeated directory scan heartbeats', () => {
+  const h = harness({ startup: true });
+  const progress = { active: true, busy: true, current: 'C:\\Albums\\A', images: 30, folders: 4 };
+  h.scan(progress);
+  const writes = h.mutationCount();
+  for (let i = 0; i < 100; i++) h.scan(progress);
+  assert.equal(h.mutationCount(), writes, 'steady busy snapshots must not rewrite startup or import controls');
+  assert.equal(h.get('#import-sidebar').disabled, true);
+  assert.equal(h.get('#startup-status').hidden, false);
+});
+
+test('summary refreshes of an online directory never rewrite the hidden source panel', () => {
+  const h = harness({ startup: true });
+  h.context.renderSourceStatus();
+  const writes = h.mutationCount();
+  for (let i = 0; i < 100; i++) h.context.renderSourceStatus();
+  assert.equal(h.mutationCount(), writes, 'hidden mutations invalidate every liquid-glass surface, including Import');
 });
 
 test('scanner reservation, cancellation draining and online hand-off keep controls stable across transient idle', () => {

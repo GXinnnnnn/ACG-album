@@ -143,6 +143,8 @@ function applySettings() {
 window.albumAppearanceControls = window.albumAppearance.createController({
   settings: () => S.settings,
   save: (key, value) => api('settings', { key, value }),
+  onDensity: (value) => rememberBrowseDensity(value),
+  flushDensity: () => flushBrowseDensity(),
   previewDensity: previewDisplayDensity,
   finishDensity: finishDisplayDensity,
   notify: toast
@@ -165,6 +167,61 @@ const browseSortMemory = window.albumBrowseSort.create({
   save: (value) => api('settings', { key: 'browseSortPreferences', value }),
   onError: (error) => toast(`排序偏好暂未保存：${error.message || error}`, true)
 });
+// Reuse the sort store's canonical scopes, rename replay, hydration and serial writes.
+const browseDensityMemory = window.albumBrowseSort.create({
+  requireHydration: true,
+  validValue: (value) => value && Object.keys(value).length === 1 &&
+    window.albumAppearanceSpec.valid('density', value.density),
+  defaultValue: () => ({}),
+  save: (value) => api('settings', { key: 'browseDensityPreferences', value }),
+  onError: (error) => toast(`卡片尺寸暂未保存：${error.message || error}`, true)
+});
+let legacyBrowseDensity = null, restoredDensityRoute = null;
+const pendingBrowseDensities = new Map(), densityPathWrites = new Set();
+function densityRoute(view = browseSortView(), parent = S.parent) {
+  return JSON.stringify([view, parent]);
+}
+function rememberBrowseDensity(value) {
+  const view = browseSortView(), parent = S.parent, route = densityRoute(view, parent);
+  const path = browseSortPath();
+  pendingBrowseDensities.set(route, value);
+  const record = (path) => {
+    if (parent && !path) throw new Error('目录路径尚未就绪，请重试');
+    browseDensityMemory.set(view, path, { density: value });
+    S.settings.browseDensityPreferences = browseDensityMemory.snapshot();
+    if (pendingBrowseDensities.get(route) === value) pendingBrowseDensities.delete(route);
+  };
+  if (!parent || path) record(path ?? null);
+  else {
+    const task = Promise.resolve(api('get', { id: parent })).then((node) => {
+      if (pendingBrowseDensities.get(route) === value) record(node?.path);
+    });
+    densityPathWrites.add(task);
+    void task.catch((error) => toast(error.message || String(error), true))
+      .finally(() => densityPathWrites.delete(task));
+  }
+}
+async function flushBrowseDensity() {
+  await Promise.all([...densityPathWrites]);
+  await browseDensityMemory.flush();
+}
+function restoreBrowseDensity() {
+  // A summary/metadata read on the same route must not cancel an active drag.
+  const route = densityRoute();
+  if (route !== restoredDensityRoute) {
+    window.albumAppearanceControls.resetDensityPreview();
+    restoredDensityRoute = route;
+  }
+  const path = browseSortPath(), view = browseSortView();
+  const saved = pendingBrowseDensities.get(densityRoute()) ??
+    (S.parent && !path ? undefined : browseDensityMemory.get(view, path).density) ??
+    (!S.parent ? legacyBrowseDensity : undefined);
+  S.settings.densityConfigured = saved !== undefined && saved !== null;
+  S.settings.density = S.settings.densityConfigured ? saved : cardPresets()[1];
+  document.documentElement.style.setProperty('--card-width', S.settings.density + 'px');
+  applyDisplaySettings();
+  window.albumAppearanceControls.sync();
+}
 function browseSortView(view = S.view, parent = S.parent, filter = S.filter) {
   return view === 'library' && !parent && filter === 'images' ? 'library-media' : view;
 }
@@ -178,6 +235,8 @@ function browseSortPath() {
   return known?.path;
 }
 function rememberBrowseSortRenames(renames) {
+  browseDensityMemory.rename(renames);
+  S.settings.browseDensityPreferences = browseDensityMemory.snapshot();
   if (typeof browseSortMemory !== 'undefined' && browseSortMemory) {
     browseSortMemory.rename(renames);
     S.settings.browseSortPreferences = browseSortMemory.snapshot();
@@ -351,7 +410,10 @@ function renderSourceStatus() {
   const root = sourceRoot(),
     offline = S.roots.filter(sourceIsOffline),
     missing = S.current?.missing;
-  panel.hidden = !(sourceIsOffline(root) || missing || (!S.parent && offline.length));
+  // Summary refreshes run during scanning. Reassigning hidden even to the same
+  // value invalidates all glass surfaces and makes the Import button repaint.
+  const hidden = !(sourceIsOffline(root) || missing || (!S.parent && offline.length));
+  if (panel.hidden !== hidden) panel.hidden = hidden;
   if (panel.hidden) return;
   const detached = sourceIsOffline(root);
   $('#source-status-title').textContent = detached
@@ -370,9 +432,10 @@ function renderSourceStatus() {
     ['#source-relink', () => relinkSource(target)]
   ]) {
     const button = $(id);
-    button.hidden = !target || (id === '#source-retry' && !root);
-    button.disabled =
-      !!target && (rootRecoveryRequests.has(target.id) || rootRecoveryRequests.has(root?.id));
+    const hidden = !target || (id === '#source-retry' && !root),
+      disabled = !!target && (rootRecoveryRequests.has(target.id) || rootRecoveryRequests.has(root?.id));
+    if (button.hidden !== hidden) button.hidden = hidden;
+    if (button.disabled !== disabled) button.disabled = disabled;
     button.onclick = () => attempt(fn);
   }
 }
@@ -478,8 +541,10 @@ function renderStartupStatus() {
   else if (['pending', 'running'].includes(task.maintenance?.state))
     text = '正在后台整理资料，已缓存相册可浏览。';
   if (status.textContent !== text) status.textContent = text;
-  status.hidden = !text;
-  status.title = [
+  // Reflected boolean setters emit mutations even when the value is unchanged.
+  // The glass observer watches hidden: avoid invalidating every surface per progress event.
+  if (status.hidden !== !text) status.hidden = !text;
+  const title = [
     ...new Set(
       [
         startupResumeError,
@@ -489,15 +554,18 @@ function renderStartupStatus() {
       ].filter(Boolean)
     )
   ].join('\n');
+  if (status.title !== title) status.title = title;
   const cancelling = typeof cancelImportRequested === 'boolean' && cancelImportRequested;
   if (retry) {
-    retry.hidden = !(
+    const retryHidden = !(
       startupResumeError ||
       task.maintenance?.state === 'error' ||
       ['paused', 'blocked'].includes(scan)
     );
-    retry.disabled =
+    if (retry.hidden !== retryHidden) retry.hidden = retryHidden;
+    const retryDisabled =
       cancelling || startupResumeScheduled || (startupResumeAttempted && !startupResumeFinished);
+    if (retry.disabled !== retryDisabled) retry.disabled = retryDisabled;
     retry.onclick = () => {
       startupResumeAttempted = false;
       startupResumeFinished = false;
@@ -601,13 +669,19 @@ async function loadSummary() {
   const wallpaperRevision = window.albumWallpaper.snapshot();
   const taskVersion = typeof startupTaskVersion === 'number' ? startupTaskVersion : null;
   const sortRead = typeof browseSortMemory !== 'undefined' ? browseSortMemory?.beginRead() : null;
+  const densityRead = browseDensityMemory.beginRead();
   let init;
   try {
     init = await api('init', { lightweight: true });
   } catch (error) {
     if (typeof browseSortMemory !== 'undefined') browseSortMemory?.cancelRead(sortRead);
+    browseDensityMemory.cancelRead(densityRead);
     throw error;
   }
+  browseDensityMemory.hydrate(init.settings.browseDensityPreferences, densityRead);
+  init.settings.browseDensityPreferences = browseDensityMemory.snapshot();
+  if (legacyBrowseDensity === null) legacyBrowseDensity =
+    init.settings.densityConfigured ? init.settings.density : undefined;
   if (typeof browseSortMemory !== 'undefined' && browseSortMemory) {
     browseSortMemory.hydrate(init.settings.browseSortPreferences, sortRead);
     init.settings.browseSortPreferences = browseSortMemory.snapshot();
@@ -628,9 +702,11 @@ async function loadSummary() {
   S.roots = init.roots;
   const settingsChanged = Object.entries(init.settings).some(
     ([key, value]) =>
-      key !== 'browseSortPreferences' && JSON.stringify(S.settings[key]) !== JSON.stringify(value)
+      !['browseSortPreferences', 'browseDensityPreferences'].includes(key) &&
+      JSON.stringify(S.settings[key]) !== JSON.stringify(value)
   );
   S.settings = { ...S.settings, ...init.settings };
+  restoreBrowseDensity();
   if (!summarySettingsApplied || settingsChanged) {
     applySettings();
     summarySettingsApplied = true;
@@ -666,6 +742,7 @@ async function loadPage(keepScroll = false) {
     : null;
   S.current = known;
   if (typeof restoreBrowseSort === 'function') restoreBrowseSort();
+  restoreBrowseDensity();
   const initialKey = viewKey(),
     nodeRead = S.parent ? api('get', { id: S.parent }) : Promise.resolve(null),
     ancestorRead = S.parent
@@ -719,6 +796,7 @@ async function loadPage(keepScroll = false) {
   if (S.parent && !S.current) S.parent = null;
   renderSourceStatus();
   if (typeof restoreBrowseSort === 'function') restoreBrowseSort();
+  restoreBrowseDensity();
   // Restore the already decoded cards synchronously, before breadcrumbs or any
   // background list validation can finish. A cold load owns its single reset.
   const sameInitialView = initialKey === viewKey(),
@@ -885,6 +963,19 @@ function cardCountMarkup(n) {
     value = label.slice(0, -unit.length);
   return `<span class="card-count" title="${esc(full)}" aria-label="${esc(full)}"><span class="card-count-value">${esc(value)}</span><span class="card-count-unit">${unit}</span></span>`;
 }
+function cardRatingData(n) {
+  const custom = typeof n.user_rating === 'number' && Number.isFinite(n.user_rating) &&
+    n.user_rating >= 0 && n.user_rating <= 10;
+  const score = custom ? n.user_rating : Number(n.metadata?.rating?.score);
+  if (!Number.isFinite(score) || score < 0 || score > 10 || (!custom && !score)) return null;
+  const value = score.toFixed(1);
+  return { value, label: `${custom ? '自定义' : 'Bangumi'}评分 ${value}` };
+}
+function cardRatingMarkup(n) {
+  const rating = cardRatingData(n);
+  if (!rating) return '';
+  return `<span class="card-rating" role="img" aria-label="${rating.label}" title="${rating.label}"><span class="card-rating-content"><svg class="card-rating-star" viewBox="1 1 14 13.32" aria-hidden="true" focusable="false"><path d="M8 1 10.16 5.38 15 6.09 11.5 9.5 12.33 14.32 8 12.04 3.67 14.32 4.5 9.5 1 6.09 5.84 5.38Z"/></svg><span class="card-rating-value">${rating.value}</span></span></span>`;
+}
 function cardReviewMessage(n) {
   if (n.review_eligible === false) return '';
   // Persisted manual confirmation wins over legacy review flags. A Bangumi
@@ -915,13 +1006,14 @@ function card(
     (n.kind === 'folder' ? '打开相册：' : '查看图片：') +
       n.name +
       (n.kind === 'folder' ? '，' + cardCountText(n.files, false) : '') +
-      (cardReviewMessage(n) ? '，' + cardReviewMessage(n) : '')
+      (cardReviewMessage(n) ? '，' + cardReviewMessage(n) : '') +
+      (cardRatingData(n) ? '，' + cardRatingData(n).label : '')
   );
   const icon =
     n.cover_source === 'folder-icon' ||
     n.cover_source === 'local-icon' ||
     (n.kind === 'folder' && !n.cover);
-  b.innerHTML = `<div class="cover-shell"><span class="cover-placeholder">${svg(n.kind === 'folder' ? 'folder' : 'image')}</span><img crossorigin="anonymous" alt="" draggable="false" class="${icon ? 'icon-cover' : ''}" style="object-position:${n.crop_x ?? 50}% ${n.crop_y ?? 50}%"><span class="cover-gradient"></span>${cardReviewBadge(n)}${n.favorite ? `<span class="card-favorite">${svg('heart')}</span>` : ''}<div class="card-bottom-overlay">${svg(n.kind === 'folder' ? 'folder' : 'image')}${cardCountMarkup(n)}${n.metadata?.rating?.score ? `<span class="card-rating">★ ${Number(n.metadata.rating.score).toFixed(1)}</span>` : ''}</div></div><div class="card-info"><span class="card-title">${esc(n.name)}</span><span class="card-subtitle"><span>${n.kind === 'folder' ? (n.folders ? fmt(n.folders) + ' 个子相册' : '本地相册') : bytes(n.bytes)}</span><span>${n.kind === 'folder' ? (n.manual_cover ? '自选封面' : n.cover_source === 'bangumi' ? 'Bangumi' : '本地') : new Date(n.mtime).toLocaleDateString('zh-CN')}</span></span></div>`;
+  b.innerHTML = `<div class="cover-shell"><span class="cover-placeholder">${svg(n.kind === 'folder' ? 'folder' : 'image')}</span><img crossorigin="anonymous" alt="" draggable="false" class="${icon ? 'icon-cover' : ''}" style="object-position:${n.crop_x ?? 50}% ${n.crop_y ?? 50}%"><span class="cover-gradient"></span>${cardReviewBadge(n)}${n.favorite ? `<span class="card-favorite">${svg('heart')}</span>` : ''}<div class="card-bottom-overlay">${svg(n.kind === 'folder' ? 'folder' : 'image')}${cardCountMarkup(n)}${cardRatingMarkup(n)}</div></div><div class="card-info"><span class="card-title">${esc(n.name)}</span><span class="card-subtitle"><span>${n.kind === 'folder' ? (n.folders ? fmt(n.folders) + ' 个子相册' : '本地相册') : bytes(n.bytes)}</span><span>${n.kind === 'folder' ? (n.manual_cover ? '自选封面' : n.cover_source === 'bangumi' ? 'Bangumi' : '本地') : new Date(n.mtime).toLocaleDateString('zh-CN')}</span></span></div>`;
   const img = b.querySelector('img');
   applyCoverCrop(img, n);
   let thumbnailRetries = 0,
@@ -955,7 +1047,9 @@ function card(
   };
   // Request the final column/DPR tier once, with viewport work ahead of overscan.
   img.decoding = 'async';
-  img.fetchPriority = priority ? 'high' : 'low';
+  if (priority && index < 2) img.fetchPriority = 'high';
+  else if (priority) img.removeAttribute('fetchpriority');
+  else img.fetchPriority = 'low';
   img.src = thumb(n, width, priority);
   if (n.kind !== 'folder') window.decorateMediaCard?.(b, n);
   b.onclick = () =>
@@ -980,7 +1074,8 @@ function updateFolderCard(
       n.name +
       '，' +
       cardCountText(n.files, false) +
-      (cardReviewMessage(n) ? '，' + cardReviewMessage(n) : '')
+      (cardReviewMessage(n) ? '，' + cardReviewMessage(n) : '') +
+      (cardRatingData(n) ? '，' + cardRatingData(n).label : '')
   );
   const img = b.querySelector('img');
   img.style.display = '';
@@ -1003,7 +1098,7 @@ function updateFolderCard(
       ? 'Bangumi'
       : '本地';
   b.querySelector('.card-bottom-overlay').innerHTML =
-    `${svg('folder')}${cardCountMarkup(n)}${n.metadata?.rating?.score ? `<span class="card-rating">★ ${Number(n.metadata.rating.score).toFixed(1)}</span>` : ''}`;
+    `${svg('folder')}${cardCountMarkup(n)}${cardRatingMarkup(n)}`;
   b.querySelector('.card-review')?.remove();
   b.querySelector('.cover-shell').insertAdjacentHTML('beforeend', cardReviewBadge(n));
   if (!n.favorite) b.querySelector('.card-favorite')?.remove();
@@ -1020,6 +1115,7 @@ function pathExt(name) {
   return name.split('.').pop().toUpperCase();
 }
 async function renderOverview(version) {
+  $('#viewport').style.setProperty('--browse-edge-space', '23px');
   const target = $('#category-overview');
   target.className = 'category-overview';
   let roots = [...S.roots];
@@ -1338,7 +1434,7 @@ function openModal(title, html, width = 610) {
   if (!$('#modal').open)
     modalReturnFocus = window.albumDialogInteraction.rememberFocus(document.activeElement);
   const d = $('#modal');
-  d.classList.remove('binding-modal', 'display-dialog', 'rename-dialog');
+  d.classList.remove('binding-modal', 'display-dialog', 'rename-dialog', 'rating-dialog');
   $('#modal-title').textContent = title;
   $('#modal-heading-actions').replaceChildren();
   $('#modal-content').innerHTML = html;
@@ -1828,6 +1924,75 @@ function renameModal(n) {
   input.focus({ preventScroll: true });
   input.select();
 }
+function ratingModal(n) {
+  const rating = cardRatingData(n);
+  const automatic = cardRatingData({ ...n, user_rating: null });
+  const dialog = openModal(
+    '更改自定义评分',
+    `<form id="rating-form" class="rating-form" aria-labelledby="modal-title" novalidate><p id="rating-item" class="rating-item"></p><p id="rating-source" class="field-help"></p><label for="rating-value">自定义评分（0.0–10.0）</label><input id="rating-value" name="rating" class="field-input" type="number" min="0" max="10" step="0.1" required inputmode="decimal" autocomplete="off" enterkeyhint="done" aria-describedby="rating-help rating-error"><p id="rating-help" class="field-help">最多一位小数。只影响这张卡片；恢复自动后继续显示 Bangumi 评分。</p><p id="rating-error" class="inline-error" role="alert" aria-atomic="true"></p><div class="modal-actions"><button id="rating-reset" class="subtle-button" type="button">恢复 Bangumi 评分</button><button id="rating-cancel" class="subtle-button" type="button">取消</button><button id="rating-save" class="primary" type="submit">保存评分</button></div></form>`,
+    480
+  );
+  dialog.classList.add('rating-dialog');
+  const generation = modalGeneration,
+    form = $('#rating-form'), input = $('#rating-value'), error = $('#rating-error'),
+    save = $('#rating-save'), reset = $('#rating-reset');
+  const connected = () => generation === modalGeneration && form.isConnected && dialog.open;
+  let pending = false;
+  $('#rating-item').textContent = n.name;
+  $('#rating-source').textContent = `${n.user_rating != null ? '当前使用自定义评分' : '当前使用自动评分'} · ${automatic ? 'Bangumi ' + automatic.value : '暂无 Bangumi 评分'}`;
+  input.value = rating?.value || '';
+  reset.disabled = n.user_rating == null;
+  $('#rating-cancel').onclick = closeModal;
+  input.oninput = () => {
+    error.textContent = '';
+    input.removeAttribute('aria-invalid');
+    input.setCustomValidity('');
+  };
+  const submit = async (value) => {
+    if (!connected() || pending) return;
+    pending = true;
+    input.disabled = save.disabled = reset.disabled = true;
+    form.setAttribute('aria-busy', 'true');
+    error.textContent = '';
+    let saved = false;
+    try {
+      const result = await api('patch', { id: n.id, changes: { user_rating: value } });
+      saved = true;
+      Object.assign(n, result);
+      updateCoverNode(n, { ratingOnly: true });
+      if (connected()) closeModal();
+      toast(value == null ? '已恢复 Bangumi 自动评分' : '自定义评分已保存');
+    } catch (failure) {
+      const message = saved ? '评分已保存，页面刷新失败，请刷新当前页面。' : failure.message || String(failure);
+      if (connected()) error.textContent = message;
+      else toast(message, true);
+    } finally {
+      pending = false;
+      if (connected()) {
+        input.disabled = save.disabled = false;
+        reset.disabled = n.user_rating == null;
+        form.removeAttribute('aria-busy');
+      }
+    }
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (!connected() || pending) return;
+    const raw = input.value.trim(), value = Number(raw);
+    if (!/^(?:\d+(?:\.\d)?|\.\d)$/.test(raw) || !input.validity.valid || !Number.isFinite(value) || value < 0 || value > 10) {
+      const message = '请输入 0.0–10.0 之间的评分，最多一位小数。';
+      error.textContent = message;
+      input.setCustomValidity(message);
+      input.setAttribute('aria-invalid', 'true');
+      input.focus({ preventScroll: true });
+      return;
+    }
+    void submit(value);
+  };
+  reset.onclick = () => { void submit(null); };
+  input.focus({ preventScroll: true });
+  input.select();
+}
 function showContext(e, n) {
   e.preventDefault();
   e.stopPropagation();
@@ -1910,7 +2075,9 @@ function showContext(e, n) {
     toast(n.favorite ? '已移出特别收藏' : '已加入特别收藏');
   });
   if (['folder', 'image', 'video'].includes(n.kind))
-    action('重命名…', 'edit', () => renameModal(n), { disabled: !!renamingNodes.size });
+    action('重命名', 'edit', () => renameModal(n), { disabled: !!renamingNodes.size });
+  if (['folder', 'image', 'video'].includes(n.kind))
+    action('更改自定义评分', 'edit', () => ratingModal(n), { disabled: !!renamingNodes.size });
   action(window.albumPlatform?.revealLabel || '在资源管理器中定位', 'external', () =>
     api('reveal', { id: n.id })
   );
@@ -1967,7 +2134,7 @@ function showActionMenu(e, actions, label) {
     b.innerHTML =
       svg(a.icon) +
       '<span>' +
-      esc(a.label) +
+      esc(String(a.label).replace(/(?:…|\.{3})+\s*$/u, '')) +
       '</span>' +
       (a.checked ? '<span class="menu-check">' + svg('check') + '</span>' : '');
     b.onclick = () => {
@@ -2770,13 +2937,12 @@ async function settingsModal(tab = 'appearance') {
     viewport = shell.querySelector('#settings-content'),
     status = shell.querySelector('.settings-status'),
     tabs = [...shell.querySelectorAll('[data-tab]')],
-    indicator = shell.querySelector('.settings-tab-indicator'),
+    topRail = shell.querySelector('.settings-tabs'),
     generation = modalGeneration,
     panels = new Map(),
     motion = matchMedia('(prefers-reduced-motion: reduce)');
   let serial = 0,
     current = null,
-    requested = tab,
     disposed = false;
   const alive = () =>
     !disposed && dialog.open && shell.isConnected && generation === modalGeneration;
@@ -2805,15 +2971,25 @@ async function settingsModal(tab = 'appearance') {
       panel.setAttribute('aria-hidden', String(panel !== current));
     }
   };
-  const placeIndicator = () => {
-    const button = tabs.find((button) => button.dataset.tab === requested);
+  const placeIndicator = (rail = topRail, moving = true) => {
+    if (!alive()) return;
+    const button = rail.querySelector('button[aria-selected="true"]');
+    const indicator = rail.querySelector('.settings-tab-indicator');
+    // Hidden retained panels have no geometry; align them when shown again.
+    if (!button?.offsetWidth || !indicator) return;
     const before = getComputedStyle(indicator).transform;
     indicator.getAnimations().forEach((animation) => animation.cancel());
     indicator.style.width = button.offsetWidth + 'px';
     indicator.style.height = button.offsetHeight + 'px';
     const transform = `translate(${button.offsetLeft}px, ${button.offsetTop}px)`;
     indicator.style.transform = transform;
-    if (indicator.dataset.ready) animate(indicator, [{ transform: before }, { transform }], 210);
+    if (moving && indicator.dataset.ready && !motion.matches && S.settings.motionLevel !== 'low') {
+      // Read the painted position before cancelling, so rapid changes retarget smoothly.
+      indicator.animate([{ transform: before }, { transform }], {
+        duration: 200,
+        easing: 'cubic-bezier(.45,0,.25,1)'
+      });
+    }
     indicator.dataset.ready = 'true';
   };
   const dispose = () => {
@@ -2855,8 +3031,17 @@ async function settingsModal(tab = 'appearance') {
     if (!alive()) dispose();
   });
   observer.observe($('#modal-content'), { childList: true });
-  const resize = new ResizeObserver(placeIndicator);
-  resize.observe(shell.querySelector('.settings-tabs'));
+  const resize = new ResizeObserver((entries) => {
+    const rails = new Set(entries.map(({ target }) => target.closest('[role="tablist"]')));
+    rails.forEach((rail) => {
+      if (rail) placeIndicator(rail, false);
+    });
+  });
+  const observeRail = (rail) => {
+    resize.observe(rail);
+    rail.querySelectorAll('button').forEach((button) => resize.observe(button));
+  };
+  observeRail(topRail);
   motion.addEventListener('change', reduceMotion);
   window.addEventListener('album-effects-change', reduceMotion);
   dialog.addEventListener('close', closed);
@@ -2926,7 +3111,7 @@ async function settingsModal(tab = 'appearance') {
       }
       if (tab === 'profile') renderIdentitySettings(content);
       if (tab === 'appearance') {
-        content.innerHTML = `<div class="appearance-subtabs" role="tablist" aria-label="外观分类">${['theme', 'glass', 'wallpaper'].map((name, i) => `<button type="button" id="appearance-tab-${name}" role="tab" data-appearance-page="${name}" aria-controls="appearance-page-${name}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${['主题', '玻璃', '壁纸'][i]}</button>`).join('')}</div>
+        content.innerHTML = `<div class="appearance-subtabs" role="tablist" aria-label="外观分类"><span class="settings-tab-indicator" aria-hidden="true"></span>${['theme', 'glass', 'wallpaper'].map((name, i) => `<button type="button" id="appearance-tab-${name}" role="tab" data-appearance-page="${name}" aria-controls="appearance-page-${name}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${['主题', '玻璃', '壁纸'][i]}</button>`).join('')}</div>
 <section id="appearance-page-theme" class="appearance-page" role="tabpanel" aria-labelledby="appearance-tab-theme" tabindex="0">
 <div class="setting-row"><div><strong>主题</strong><p>樱粉强调色与柔和的玻璃面板</p></div><select id="theme-select"><option value="light">月之亮面</option><option value="dark">月之暗面</option></select></div>
 <div class="setting-row"><div><strong>侧栏</strong><p>自动模式在悬停时展开，固定后为主内容留出空间。</p></div><select id="sidebar-mode"><option value="auto">悬停自动展开</option><option value="expanded">始终展开</option><option value="compact">点击展开</option></select></div>
@@ -2938,6 +3123,8 @@ ${window.albumAppearance.markup('theme')}
 <section id="appearance-page-glass" class="appearance-page" role="tabpanel" aria-labelledby="appearance-tab-glass" tabindex="0" hidden inert>
 <div class="setting-row"><div><label for="liquid-glass"><strong>液态玻璃</strong></label><p id="liquid-glass-help">开启使用液态玻璃，关闭使用磨砂玻璃；悬浮组件与各种弹窗统一切换，两种材质分别记住透明度。</p></div><input id="liquid-glass" type="checkbox" class="switch" aria-describedby="liquid-glass-help"></div>${window.albumAppearance.markup('glass')}</section>
 <section id="appearance-page-wallpaper" class="appearance-page" role="tabpanel" aria-labelledby="appearance-tab-wallpaper" tabindex="0" hidden inert>${window.albumWallpaper?.markup?.() || ''}</section>`;
+        const appearanceRail = content.querySelector('.appearance-subtabs');
+        observeRail(appearanceRail);
         const appearanceTabs = [...content.querySelectorAll('[data-appearance-page]')];
         const chooseAppearancePage = (name, focus = false) => {
           for (const button of appearanceTabs) {
@@ -2951,6 +3138,7 @@ ${window.albumAppearance.markup('theme')}
             panel.inert = !active;
             if (active && focus) button.focus();
           }
+          placeIndicator(appearanceRail);
           content.scrollTop = 0;
           window.albumLiquidGlass?.refresh?.();
         };
@@ -3064,7 +3252,6 @@ ${window.albumAppearance.markup('theme')}
     void window.albumAppearanceControls.flush();
     void window.albumWallpaper.flush();
     const ticket = ++serial;
-    requested = name;
     settle();
     tabs.forEach((button) => {
       const selected = button.dataset.tab === name;
@@ -3085,6 +3272,8 @@ ${window.albumAppearance.markup('theme')}
     incoming.hidden = false;
     incoming.inert = false;
     incoming.setAttribute('aria-hidden', 'false');
+    const childRail = incoming.querySelector('.appearance-subtabs');
+    if (childRail) placeIndicator(childRail, false);
     viewport.setAttribute('aria-busy', 'false');
     status.textContent = '';
     if (outgoing && outgoing !== incoming) {
@@ -3696,9 +3885,8 @@ window.album.onEvent((event) => {
   }
 });
 initializeDisplayControls();
-// Coalesce a wheel burst before using the same persisted, anchor-preserving preset controls.
-let densityWheelTimer = null,
-  densityWheelTarget = null;
+// Preview each wheel tick through the slider controller; flush a burst once.
+let densityWheelTimer = null;
 const densityWheelEditing = (element) =>
   element instanceof Element &&
   !!element.closest(
@@ -3727,28 +3915,21 @@ $('#viewport').addEventListener(
     )
       return;
     event.preventDefault();
-    const current = Number(densityWheelTarget ?? pendingDisplay.density ?? S.settings.density),
-      widths = cardDisplayPresets.map((preset) => preset.width),
-      candidates = widths.filter((width) => (event.deltaY < 0 ? width > current : width < current)),
-      next = event.deltaY < 0 ? candidates[0] : candidates.at(-1);
-    if (next === undefined) return;
-    densityWheelTarget = next;
+    // set() records each tick synchronously; route restoration and slider edits
+    // can replace it before this burst ends, so read their current value too.
+    const current = Number(S.settings.density),
+      range = window.albumAppearanceSpec.ranges.density,
+      // Normalize pixel, line and page wheels, including fine trackpad deltas.
+      pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? $('#viewport').clientHeight : 1),
+      step = Math.sign(pixels) * Math.max(1, Math.min(12, Math.round(Math.abs(pixels) / 12))),
+      next = Math.max(range.min, Math.min(range.max, Math.round(current - step)));
+    if (next === current) return;
+    window.albumAppearanceControls.set('density', next);
     clearTimeout(densityWheelTimer);
-    const key = viewKey();
     densityWheelTimer = setTimeout(() => {
       densityWheelTimer = null;
-      const value = densityWheelTarget;
-      if (key !== viewKey() || densityWheelBlocked()) {
-        densityWheelTarget = null;
-        return;
-      }
-      void attempt(async () => {
-        try {
-          await changeDisplaySetting('density', value);
-        } finally {
-          if (densityWheelTimer === null && densityWheelTarget === value) densityWheelTarget = null;
-        }
-      });
+      // Input was already scoped at set(); always finish its preview after navigation.
+      void attempt(() => window.albumAppearanceControls.flush());
     }, 90);
   },
   { passive: false }

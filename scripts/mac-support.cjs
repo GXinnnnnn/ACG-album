@@ -11,8 +11,9 @@ const { DMG_SIZE } = require('./mac-bundle-inventory.cjs');
 const FULL = Object.freeze({
   version: '1.2.3',
   installer: 'ACG-album-Setup-1.2.3-Full.exe',
-  installerBytes: 642311349,
-  installerSha256: 'dc5260079af9e21faf4da22b5641ff603fb3035eedd255274c2aeef8352159fb',
+  installerUrl: 'https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Full.exe',
+  installerBytes: 736805583,
+  installerSha256: 'b552498e8b1c44bef141e7c2d83c9fcfa8785f07055736d908723821fc91261f',
   bytes: 4734013440,
   sha256: 'd4aea4e16c0b2aacf00c2947c66fb8d78428a4a9103f257f4f458e67c77787ff'
 });

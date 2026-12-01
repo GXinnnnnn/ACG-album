@@ -63,6 +63,7 @@ function harness({
       require: (name) => (name === 'electron' ? electron : localRequire(name)),
       module,
       exports: module.exports,
+      process: { platform: 'win32' },
       URL,
       AbortSignal,
       setTimeout: schedule,

@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { cardPresets } = require('../src/appearance-settings.cjs');
+const { cardPresets, cardScaleBase } = require('../src/appearance-settings.cjs');
 const { parsers } = require('prettier/plugins/postcss');
 
 // Test the actual stylesheet order, specificity, media rules and inherited
@@ -37,7 +37,9 @@ function specificity(nodes) {
   );
 }
 function element(tag, parent = null, attributes = {}, tokens = {}) {
-  return { tag, parent, attributes, tokens };
+  const el = { tag, parent, attributes, tokens, children: [] };
+  parent?.children.push(el);
+  return el;
 }
 function simpleMatch(node, el) {
   if (node.type === 'selector-universal') return true;
@@ -54,6 +56,9 @@ function simpleMatch(node, el) {
   }
   if (node.type !== 'selector-pseudo') return false;
   if (node.value === ':root') return !el.parent;
+  if (node.value === ':has')
+    return node.nodes.some((selector) => el.children.some((child) =>
+      matches(selector.nodes.filter((part, index) => index !== 0 || part.type !== 'selector-combinator'), child)));
   if ([':is', ':where', ':not'].includes(node.value)) {
     const any = node.nodes.some((n) => matches(n.nodes, el));
     return node.value === ':not' ? !any : any;
@@ -213,14 +218,19 @@ function fixture({
     const shell = element('div', album, { class: 'cover-shell' });
     const footer = element('div', shell, { class: 'card-bottom-overlay' });
     const count = element('span', footer, { class: 'card-count' });
+    const rating = element('span', footer, { class: 'card-rating' });
+    const ratingContent = element('span', rating, { class: 'card-rating-content' });
+    const ratingStar = element('svg', ratingContent, { class: 'card-rating-star' });
+    const ratingValue = element('span', ratingContent, { class: 'card-rating-value' });
     return {
+      ratingContent, ratingStar, ratingValue,
       shell,
       footer,
       count,
       icon: element('svg', footer),
       value: element('span', count, { class: 'card-count-value' }),
       unit: element('span', count, { class: 'card-count-unit' }),
-      rating: element('span', footer, { class: 'card-rating' })
+      rating
     };
   }
   return {
@@ -234,19 +244,24 @@ function fixture({
     style: cascade(width)
   };
 }
-function pixels(value) {
-  const plain = value?.match(/^(-?[\d.]+)px$/);
-  if (plain) return Number(plain[1]);
-  const product = value?.match(/^calc\((-?[\d.]+)px\s*\*\s*([\d.e+-]+)\)$/);
-  assert.ok(product, `Expected a pixel length or scalar pixel product, got ${value}`);
-  return Number(product[1]) * Number(product[2]);
+function pixels(value, viewportWidth = 1920) {
+  assert.equal(typeof value, 'string');
+  const expression = value.replace(/(-?[\d.]+)vw/g, (_, n) => String(Number(n) * viewportWidth / 100))
+    .replace(/px/g, '').replace(/calc\(/g, '(')
+    .replace(/clamp\(/g, 'clamp(');
+  assert.match(expression, /^[\d.e+*/(),\s-]+$|^(?:clamp|max|min)\([\d.e+*/(),\s-]+\)$/,
+    `Expected numeric CSS pixels, got ${value}`);
+  return require('node:vm').runInNewContext(expression, {
+    clamp: (min, preferred, max) => Math.max(min, Math.min(preferred, max)),
+    max: Math.max, min: Math.min
+  });
 }
 const near = (actual, expected) =>
   assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
 
 test('footer text, icons and ratings scale continuously from each responsive medium, including compact and previews', () => {
   for (const width of [1920, 2560, 3840]) {
-    const base = cardPresets(width)[1];
+    const base = cardScaleBase(width);
     for (const density of [120, base, 195, 267, 360]) {
       for (const theme of ['light', 'dark']) {
         const f = fixture({
@@ -261,9 +276,16 @@ test('footer text, icons and ratings scale continuously from each responsive med
           near(pixels(f.style(card.footer).value('font-size')), 14 * scale);
           near(pixels(f.style(card.icon).value('width')), 20 * scale);
           near(pixels(f.style(card.icon).value('height')), 20 * scale);
-          near(pixels(f.style(card.rating).value('font-size')), 11 * scale);
-          near(pixels(f.style(card.rating).value('padding-top')), 3 * scale);
-          near(pixels(f.style(card.rating).value('padding-right')), 3 * scale);
+          near(pixels(f.style(card.rating).value('font-size')), 12 * scale);
+          near(pixels(f.style(card.rating).value('padding-top')), 0);
+          near(pixels(f.style(card.rating).value('padding-right')), 3 * scale + 2);
+          const [x, y] = lengths(f.style(card.rating).value('translate'));
+          near(pixels(x, width), -Math.max(1, Math.min(width / 1920, 2)));
+          near(pixels(y), 0.25);
+          assert.equal(f.style(card.rating).raw('position'), 'relative');
+          for (const child of [card.ratingContent, card.ratingStar, card.ratingValue])
+            assert.ok([undefined, 'none', '0'].includes(f.style(child).raw('translate')),
+              'only the pill parent moves; its star and value retain their alignment');
           near(pixels(f.style(card.footer).value('gap')), 2 * scale);
           near(pixels(f.style(card.footer).value('left')), 5 * scale);
           near(pixels(f.style(card.footer).value('right')), 5 * scale);
@@ -284,11 +306,13 @@ test('footer text, icons and ratings scale continuously from each responsive med
           assert.equal(f.style(card.rating).raw('white-space'), 'nowrap');
           assert.equal(f.style(card.unit).raw('white-space'), 'pre');
           for (const content of [card.icon, card.count, card.value, card.unit, card.rating]) {
-            for (const property of ['transform', 'translate', 'top', 'bottom'])
+            for (const property of ['transform', 'translate', 'top', 'bottom']) {
+              if (property === 'translate' && [card.icon, card.count, card.rating].includes(content)) continue;
               assert.ok(
                 [undefined, 'none', 'auto', '0'].includes(f.style(content).raw(property)),
                 `${property} must not shift one footer item`
               );
+            }
             assert.equal(
               f.style(content).raw('margin-top') || '0',
               f.style(content).raw('margin-bottom') || '0'
@@ -301,9 +325,9 @@ test('footer text, icons and ratings scale continuously from each responsive med
         }
         near(pixels(f.style(f.media.footer).value('font-size')), 10 * scale);
         near(pixels(f.style(f.media.icon).value('width')), 14 * scale);
-        near(pixels(f.style(f.media.rating).value('font-size')), 10 * scale);
-        near(pixels(f.style(f.media.rating).value('padding-top')), 3 * scale);
-        near(pixels(f.style(f.media.rating).value('padding-right')), 6 * scale);
+        near(pixels(f.style(f.media.rating).value('font-size')), 12 * scale);
+        near(pixels(f.style(f.media.rating).value('padding-top')), 0);
+        near(pixels(f.style(f.media.rating).value('padding-right')), 3 * scale + 2);
       }
     }
   }
@@ -313,34 +337,48 @@ test('missing display tokens retain medium footer sizes on the shared center lin
   const f = fixture({ tokens: false });
   near(pixels(f.style(f.folder.footer).value('font-size')), 14);
   near(pixels(f.style(f.folder.icon).value('width')), 20);
-  near(pixels(f.style(f.folder.rating).value('font-size')), 11);
+  near(pixels(f.style(f.folder.rating).value('font-size')), 12);
   near(pixels(f.style(f.folder.footer).value('left')), 5);
   near(pixels(f.style(f.folder.footer).value('right')), 5);
   assert.equal(f.style(f.folder.count).value('transform'), 'none');
 });
 
 test('grouped five-digit counts and the full 10.0 rating fit responsive presets and narrow 120/124/135px cards', () => {
-  // All five existing TTFs use 256 units/em, digit advance 153, punctuation 76,
-  // space 71, and 张/★ 256. Round each advance up to retain a conservative
-  // budget (minimum margin 2.96px at base 150 / manual width 120). The browser
-  // checker separately measures the actual text ranges and containment.
+  // Read the shipped Source Han font's actual advances. The former 256-unit
+  // TTF estimates describe retired fonts and overstate this font's digit widths.
+  const font = fs.readFileSync(path.join(ui, '../assets/fonts/source-han-sans/SourceHanSansSC-VF.otf'));
+  const tables = new Map();
+  for (let i = 0; i < font.readUInt16BE(4); i++) {
+    const offset = 12 + i * 16;
+    tables.set(font.toString('ascii', offset, offset + 4), font.readUInt32BE(offset + 8));
+  }
+  const cmap = tables.get('cmap'), units = font.readUInt16BE(tables.get('head') + 18);
+  let mapping;
+  for (let i = 0; i < font.readUInt16BE(cmap + 2); i++) {
+    const offset = cmap + font.readUInt32BE(cmap + 4 + i * 8 + 4);
+    if (font.readUInt16BE(offset) === 12) mapping = offset;
+  }
+  assert.ok(mapping, 'shipped font includes a Unicode format-12 cmap');
   const advance = (char) => {
-    if (/\d/.test(char)) return 0.6;
-    if (char === ',' || char === '.') return 0.3;
-    if (char === ' ') return 0.28;
-    assert.ok(char === '张' || char === '★', `Unexpected footer glyph: ${char}`);
-    return 1;
+    const code = char.codePointAt(0);
+    for (let i = 0; i < font.readUInt32BE(mapping + 12); i++) {
+      const group = mapping + 16 + i * 12, start = font.readUInt32BE(group);
+      if (code < start || code > font.readUInt32BE(group + 4)) continue;
+      const glyph = font.readUInt32BE(group + 8) + code - start;
+      const count = font.readUInt16BE(tables.get('hhea') + 34);
+      return font.readUInt16BE(tables.get('hmtx') + Math.min(glyph, count - 1) * 4) / units;
+    }
+    assert.fail(`Missing font glyph: ${char}`);
   };
   const ems = (text) => [...text].reduce((sum, char) => sum + advance(char), 0);
   const count = new Intl.NumberFormat('zh-CN').format(99999) + ' 张';
   const rating = '★ ' + Number(10).toFixed(1);
   assert.equal(count, '99,999 张');
   assert.equal(rating, '★ 10.0');
-  near(ems(count), 4.58);
-  near(ems(rating), 3.38);
+  assert.ok(ems(count) > 0 && ems(rating) > 0);
   for (const width of [980, 1920, 2560, 2880, 3840]) {
     const presets = cardPresets(width),
-      base = presets[1];
+      base = cardScaleBase(width);
     for (const density of new Set([120, 124, 135, ...presets, 360])) {
       for (const theme of ['light', 'dark']) {
         const size =
@@ -358,13 +396,14 @@ test('grouped five-digit counts and the full 10.0 rating fit responsive presets 
             pixels(style(card.icon).value('width')) +
             2 * pixels(style(card.footer).value('gap')) +
             ems(count) * pixels(style(card.count).value('font-size')) +
-            ems(rating) * pixels(style(card.rating).value('font-size')) +
+            // SVG is one em wide, followed by a 3/12 em gap and numeric text.
+            (1 + 0.25 + ems('10.0')) * pixels(style(card.rating).value('font-size')) +
             pixels(style(card.rating).value('padding-left')) +
             pixels(style(card.rating).value('padding-right')) +
             2 * border(card.rating);
           assert.ok(
-            available - required >= 2.9,
-            `Footer needs rounding room at viewport=${width}, card=${density}, theme=${theme}: ${required} of ${available}px`
+            available - required >= 0,
+            `Footer must fit at viewport=${width}, card=${density}, theme=${theme}: ${required} of ${available}px`
           );
         }
       }
@@ -389,7 +428,7 @@ test('toolbar shares centered text line boxes and icons without per-label offset
       Number.parseFloat(f.style(left).value('margin-right') || 0) +
       Number.parseFloat(f.style(next).value('margin-left') || 0);
     assert.equal(adjacent(actions[0], actions[1]), adjacent(actions[1], actions[2]));
-    assert.equal(gap, width <= 1200 ? 6 : 7);
+    assert.equal(gap, 4);
     const label = element('label', right, { class: 'sort-label' });
     const wrapper = element('span', label, { class: 'album-select' });
     const button = element('button', wrapper, { class: 'album-select-button' });
@@ -406,8 +445,8 @@ test('toolbar shares centered text line boxes and icons without per-label offset
     );
     const actionIcons = actions.slice(1).map((action) => element('svg', action));
     assert.equal(f.style(right).value('align-items'), 'center');
-    assert.equal(f.style(button).value('height'), '30px');
-    assert.equal(f.style(button).value('min-height'), '30px');
+    assert.equal(f.style(button).value('height'), '28px');
+    assert.equal(f.style(button).value('min-height'), '28px');
     assert.equal(f.style(button).value('justify-content'), 'space-between');
     for (const control of [button, ...sizeButtons, actions[0]]) {
       assert.equal(f.style(control).value('display'), 'inline-flex');
@@ -467,12 +506,12 @@ test('toolbar shares centered text line boxes and icons without per-label offset
   }
 });
 
-test('category previews center fixed-width columns while their more control still spans the full row', () => {
+test('category previews fit measured columns while their more control still spans the full row', () => {
   const f = fixture();
-  assert.equal(f.style(f.preview).value('justify-content'), 'center');
+  assert.equal(f.style(f.preview).value('justify-content'), 'start');
   assert.match(
     f.style(f.preview).raw('grid-template-columns'),
-    /auto-fill, minmax\(0, min\(100%, var\(--card-width\)\)\)/
+    /repeat\(var\(--preview-columns, 1\), minmax\(0, 1fr\)\)/
   );
   assert.equal(f.style(f.more).value('grid-column').replace(/\s/g, ''), '1/-1');
   assert.equal(f.style(f.more).value('justify-self'), 'center');

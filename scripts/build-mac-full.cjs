@@ -35,8 +35,19 @@ const root = path.resolve(__dirname, '..');
 
 async function prepareIndex(input, seven) {
   const installer = path.join(input, FULL.installer);
-  const url = `https://github.com/GXinnnnnn/ACG-album/releases/download/v${FULL.version}/${FULL.installer}`;
-  await download(url, installer, FULL.installerSha256);
+  const url = process.env.ACG_MAC_FULL_INSTALLER_URL || FULL.installerUrl;
+  const local = process.env.ACG_MAC_FULL_INSTALLER;
+  if (local) {
+    if (!path.isAbsolute(local)) throw new Error('Full installer input must be absolute');
+    const stat = await fsp.lstat(local);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== FULL.installerBytes)
+      throw new Error('Unsafe or wrong-size local Full installer');
+    if ((await digest(local)) !== FULL.installerSha256) throw new Error('Local Full installer SHA mismatch');
+    await fsp.copyFile(local, installer, fs.constants.COPYFILE_EXCL);
+    if ((await digest(installer)) !== FULL.installerSha256) throw new Error('Copied Full installer SHA mismatch');
+  } else {
+    await download(url, installer, FULL.installerSha256);
+  }
   if ((await fsp.stat(installer)).size !== FULL.installerBytes)
     throw new Error('Full installer size mismatch');
   let archive = installer;
@@ -343,6 +354,7 @@ async function main() {
     index: index.manifest,
     installerUrl: index.installerUrl,
     installerSha256: FULL.installerSha256,
+    installerBytes: FULL.installerBytes,
     runtimePackages: packages,
     runtimeStage,
     runtimeLicenses,

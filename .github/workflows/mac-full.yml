@@ -16,6 +16,7 @@ env:
   ACG_MAC_OUTPUT: ${{ github.workspace }}/release/mac-1.2.3
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
   HOMEBREW_NO_AUTO_UPDATE: '1'
+  ACG_MAC_FULL_INSTALLER_URL: 'https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Full.pending-20261201-r2.exe'
 
 jobs:
   build-and-verify-intel:
@@ -47,6 +48,16 @@ jobs:
         run: |
           if ! command -v 7zz >/dev/null; then brew install sevenzip; fi
           7zz i
+      - name: Acquire locked native corresponding-source archive
+        timeout-minutes: 25
+        run: |
+          if test -f "$GITHUB_WORKSPACE/third-party/ACG-album-1.2.3-native-sources.zip"; then
+            echo "ACG_MAC_NATIVE_SOURCE_ARCHIVE=$GITHUB_WORKSPACE/third-party/ACG-album-1.2.3-native-sources.zip" >> "$GITHUB_ENV"
+          elif test -f "$GITHUB_WORKSPACE/../third-party/ACG-album-1.2.3-native-sources.zip"; then
+            echo "ACG_MAC_NATIVE_SOURCE_ARCHIVE=$GITHUB_WORKSPACE/../third-party/ACG-album-1.2.3-native-sources.zip" >> "$GITHUB_ENV"
+          else
+            python3 scripts/acquire-mac-native-source.py "$RUNNER_TEMP/acg-native-source-input"
+          fi
       - name: Build one Full universal DMG
         run: node scripts/build-mac-full.cjs
       - name: Verify mounted DMG, both Mach-O slices and native Intel GUI

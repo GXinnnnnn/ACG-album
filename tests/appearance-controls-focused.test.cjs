@@ -376,19 +376,21 @@ const fixture = vm.runInNewContext(
   masonryTestSource.slice(0, masonryTestSource.indexOf('function disjoint(')) + '\nfixture;',
   { require, __dirname, console, AbortController }
 );
-test('continuous virtual and overview widths stay fixed with left-aligned virtual edges and narrow clamping', async () => {
+test('continuous virtual and overview widths fit their canvas without changing the requested density', async () => {
   for (const available of [90, 120, 700, 3448])
     for (const density of [120, 158, 186, 222, 267, 360]) {
-      const f = await fixture(24, 0, available, density);
-      assert.equal(f.grid.width, Math.min(available, density));
+      const f = await fixture(100, 0, available, density);
+      assert.equal(f.settings.density, density, 'fitting never rewrites the requested size');
+      assert.ok(f.grid.width > 0 && f.grid.width <= available);
       const occupied = f.grid.cols * f.grid.width + (f.grid.cols - 1) * f.grid.gap,
         remainder = available - occupied;
+      assert.ok(Math.abs(remainder) < 0.001, 'columns distribute the entire remainder');
       assert.equal(f.grid.getPosition(0).left, 0);
       const lastColumn = f.grid.getPosition(f.grid.cols - 1);
       assert.ok(Math.abs(available - lastColumn.left - lastColumn.width - remainder) < 0.001);
       assert.equal(f.grid.getPosition(0).top, 0);
       const overview = f.context.overviewPreviewGeometry(available, density);
-      assert.equal(overview.width, Math.min(available, density));
+      assert.equal(overview.width, f.grid.width);
       assert.equal(overview.columns, f.grid.cols);
       f.grid.reset();
     }
@@ -430,6 +432,11 @@ const overviewFixture = vm.runInNewContext(
 test('overview preview changes geometry without requesting data or updating retained thumbnail widths until release', async () => {
   const f = overviewFixture(960, 158);
   f.document.documentElement.dataset = {};
+  const properties = new Map();
+  f.preview.style = {
+    getPropertyValue: (key) => properties.get(key) || '',
+    setProperty: (key, value) => properties.set(key, value)
+  };
   const initial = f.controller.render(f.preview, { id: 'collection' }, 1);
   f.reply(0);
   await initial;
@@ -453,7 +460,9 @@ test('overview preview changes geometry without requesting data or updating reta
   f.reply(1);
   await finished;
   assert.equal(f.preview.children[0], retained);
-  assert.equal(retained.width, 360);
+  const columns = Number(f.preview.dataset.previewColumns);
+  assert.equal(f.S.settings.density, 360);
+  assert.ok(Math.abs(columns * retained.width + (columns - 1) * 19 - 960) < 0.001);
   assert.equal(f.errors.length, 0);
 });
 
