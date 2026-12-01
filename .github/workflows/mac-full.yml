@@ -1,129 +1,89 @@
-name: macOS Full universal candidate
-
+name: Transfer verified Mac candidate
 on:
   workflow_dispatch:
-
-# Publication is deliberately a separate, manual release step after both native
-# reports pass. This workflow cannot modify any existing release or asset.
 permissions:
-  contents: read
-
-concurrency:
-  group: acg-macos-release
-  cancel-in-progress: false
-
-env:
-  ACG_MAC_OUTPUT: ${{ github.workspace }}/release/mac-1.2.3
-  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-  HOMEBREW_NO_AUTO_UPDATE: '1'
-  ACG_MAC_FULL_INSTALLER_URL: 'https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Full.pending-20261201-r2.exe'
-
+  actions: read
+  contents: write
 jobs:
-  build-and-verify-intel:
-    runs-on: macos-15-intel
-    timeout-minutes: 90
-    env:
-      ACG_MAC_EXPECT_ARCH: x64
+  transfer-verified-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.11.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: pnpm
-      - name: Check native Intel runner and available disk
-        run: |
-          test "$(uname -m)" = x86_64
-          node -p 'process.platform + " " + process.arch'
-          df -h .
-      - name: Install locked build tools without running old helpers
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Check every macOS contract and real APFS filesystem behavior
+      - name: Check source run and fixed artifact
         env:
-          ACG_MAC_FS_EVIDENCE: ${{ runner.temp }}/mac-filesystems-x64.json
-        run: node scripts/check-mac-filesystems.cjs
-      - name: Install NSIS archive reader
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if ! command -v 7zz >/dev/null; then brew install sevenzip; fi
-          7zz i
-      - name: Acquire locked native corresponding-source archive
-        timeout-minutes: 25
-        run: |
-          if test -f "$GITHUB_WORKSPACE/third-party/ACG-album-1.2.3-native-sources.zip"; then
-            echo "ACG_MAC_NATIVE_SOURCE_ARCHIVE=$GITHUB_WORKSPACE/third-party/ACG-album-1.2.3-native-sources.zip" >> "$GITHUB_ENV"
-          elif test -f "$GITHUB_WORKSPACE/../third-party/ACG-album-1.2.3-native-sources.zip"; then
-            echo "ACG_MAC_NATIVE_SOURCE_ARCHIVE=$GITHUB_WORKSPACE/../third-party/ACG-album-1.2.3-native-sources.zip" >> "$GITHUB_ENV"
-          else
-            python3 scripts/acquire-mac-native-source.py "$RUNNER_TEMP/acg-native-source-input"
-          fi
-      - name: Build one Full universal DMG
-        run: node scripts/build-mac-full.cjs
-      - name: Verify mounted DMG, both Mach-O slices and native Intel GUI
-        run: node scripts/check-mac-full.cjs
-      - name: Preserve Intel diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: mac-verification-x64
-          path: |
-            release/mac-1.2.3/verification-x64/*.json
-            release/mac-1.2.3/verification-x64/*.png
-            ${{ runner.temp }}/mac-filesystems-x64.json
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Preserve candidate for native Apple Silicon verification
-        uses: actions/upload-artifact@v4
-        with:
-          name: mac-full-universal-candidate
-          path: |
-            release/mac-1.2.3/ACG-album-Setup-1.2.3-Full-universal.dmg
-            release/mac-1.2.3/SHA256SUMS.mac.txt
-            release/mac-1.2.3/build-report.json
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 14
-
-  verify-apple-silicon:
-    needs: build-and-verify-intel
-    runs-on: macos-15
-    timeout-minutes: 45
-    env:
-      ACG_MAC_EXPECT_ARCH: arm64
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.11.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: pnpm
-      - name: Check native Apple Silicon runner
-        run: |
-          test "$(uname -m)" = arm64
-          node -p 'process.platform + " " + process.arch'
-      - name: Install verification tools without native rebuilds
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Check every macOS contract and both real APFS filesystems
-        env:
-          ACG_MAC_FS_EVIDENCE: ${{ runner.temp }}/mac-filesystems-arm64.json
-        run: node scripts/check-mac-filesystems.cjs
+          gh api repos/${{ github.repository }}/actions/runs/46588431867 > run.json
+          gh api repos/${{ github.repository }}/actions/artifacts/15459157286 > artifact.json
+          python3 - <<'PY'
+          import json
+          run=json.load(open('run.json')); artifact=json.load(open('artifact.json'))
+          assert run['status']=='completed' and run['conclusion']=='success'
+          assert run['head_sha']=='c29206403152b25b57b18775dc0d93a924ac0f8d'
+          assert artifact['name']=='mac-full-universal-candidate' and not artifact['expired']
+          assert artifact['workflow_run']['id']==46588431867
+          assert artifact['digest']=='sha256:6ae7afcfb054c2389c087696d261cc77f33dfe42d8149becac98a5010b7f3df7'
+          PY
       - uses: actions/download-artifact@v4
         with:
-          name: mac-full-universal-candidate
-          path: release/mac-1.2.3
-      - name: Verify the same DMG on native Apple Silicon
-        run: node scripts/check-mac-full.cjs
-      - name: Preserve Apple Silicon diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46588431867
+          artifact-ids: "15459157286"
+          path: candidate
+          merge-multiple: true
+      - name: Verify the native-tested DMG and stage exact upload
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,pathlib,shutil
+          files=list(pathlib.Path('candidate').rglob('ACG-album-Setup-1.2.3-Full-universal.dmg'))
+          assert len(files)==1
+          file=files[0]
+          assert file.stat().st_size==1333270824
+          with file.open('rb') as stream: digest=hashlib.file_digest(stream,'sha256').hexdigest()
+          assert digest=='eddc26f6bf6994a0fb0864d15f5473bd590346c1742378c12b487899a1a1f07c'
+          target=pathlib.Path('ACG-album-Setup-1.2.3-Full-universal.pending-20261201.dmg')
+          assert not target.exists()
+          shutil.move(file,target)
+          json.dump({'sourceRun':46588431867,'sourceHead':'c29206403152b25b57b18775dc0d93a924ac0f8d','artifactId':15459157286,'name':target.name,'bytes':target.stat().st_size,'sha256':digest},open('transfer-proof.json','w'),indent=2)
+          PY
+      - name: Upload new pending asset without replacing any existing asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/releases/448449066 > before.json
+          python3 - <<'PY'
+          import json
+          release=json.load(open('before.json'))
+          assert release['tag_name']=='v1.2.3'
+          assert all(a['name']!='ACG-album-Setup-1.2.3-Full-universal.pending-20261201.dmg' for a in release['assets'])
+          PY
+          gh release upload v1.2.3 ACG-album-Setup-1.2.3-Full-universal.pending-20261201.dmg --repo ${{ github.repository }}
+          gh api repos/${{ github.repository }}/releases/448449066 > after.json
+          python3 - <<'PY'
+          import json
+          before=json.load(open('before.json')); after=json.load(open('after.json')); proof=json.load(open('transfer-proof.json'))
+          for field in ('body','tag_name','target_commitish','name','draft','prerelease'): assert before[field]==after[field]
+          previous={a['id']:a for a in before['assets']}; current={a['id']:a for a in after['assets']}
+          for ident,old in previous.items():
+              assert ident in current
+              for field in ('name','size','digest','state'): assert old[field]==current[ident][field]
+          added=[a for a in after['assets'] if a['id'] not in previous]
+          assert len(added)==1
+          asset=added[0]
+          assert asset['name']==proof['name'] and asset['size']==proof['bytes'] and asset['state']=='uploaded'
+          assert asset['digest']=='sha256:'+proof['sha256']
+          proof['assetId']=asset['id']; proof['publicUrl']=asset['browser_download_url']; proof['oldAssetsUnchanged']=True
+          json.dump(proof,open('transfer-proof.json','w'),indent=2)
+          print(json.dumps(proof))
+          PY
+      - uses: actions/upload-artifact@v4
         with:
-          name: mac-verification-arm64
+          name: mac-candidate-transfer-proof
           path: |
-            release/mac-1.2.3/verification-arm64/*.json
-            release/mac-1.2.3/verification-arm64/*.png
-            ${{ runner.temp }}/mac-filesystems-arm64.json
-          if-no-files-found: warn
-          retention-days: 14
+            transfer-proof.json
+            run.json
+            artifact.json
+            before.json
+            after.json
+          if-no-files-found: error
