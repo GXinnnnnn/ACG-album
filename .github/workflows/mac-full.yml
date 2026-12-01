@@ -1,68 +1,60 @@
-name: Transfer verified Mac candidate
+name: Transfer documented source snapshot
 on:
   workflow_dispatch:
 permissions:
-  actions: read
   contents: write
 jobs:
-  transfer-verified-candidate:
+  transfer-documented-source:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
-      - name: Check source run and fixed artifact
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .release-transport
+      - name: Verify fixed original source candidate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api repos/${{ github.repository }}/actions/runs/46588431867 > run.json
-          gh api repos/${{ github.repository }}/actions/artifacts/15459157286 > artifact.json
+          gh api repos/${{ github.repository }}/releases/assets/816091740 > source-asset.json
           python3 - <<'PY'
-          import json
-          run=json.load(open('run.json')); artifact=json.load(open('artifact.json'))
-          assert run['status']=='completed' and run['conclusion']=='success'
-          assert run['head_sha']=='c29206403152b25b57b18775dc0d93a924ac0f8d'
-          assert artifact['name']=='mac-full-universal-candidate' and not artifact['expired']
-          assert artifact['workflow_run']['id']==46588431867
-          assert artifact['digest']=='sha256:6ae7afcfb054c2389c087696d261cc77f33dfe42d8149becac98a5010b7f3df7'
+          import hashlib,json,pathlib
+          a=json.load(open('source-asset.json'))
+          assert a['id']==816091740 and a['state']=='uploaded' and a['size']==297905151
+          assert a['name']=='ACG-album-1.2.3-full-software-source.pending-20261201.zip'
+          assert a['digest']=='sha256:5f7a363343dab2a48dc09325491f8bd1386d6c026e7b6dad39949faa7b91c338'
+          for name,sha in [('transport-recipe.json','c3457ef683951d4433cd1441291c0fa1ffe8b5df5a5618396d1fb607a701bbd1'),('apply-transport-recipe.py','afc832df6e649c56abc0fc25d40cfc865731ce209b80bd2f0cf9574d4201ebad')]:
+              assert hashlib.sha256(pathlib.Path('.release-transport',name).read_bytes()).hexdigest()==sha
           PY
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: 46588431867
-          artifact-ids: "15459157286"
-          path: candidate
-          merge-multiple: true
-      - name: Verify the native-tested DMG and stage exact upload
+          curl --fail --location --retry 4 --retry-all-errors --output original.zip 'https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-1.2.3-full-software-source.pending-20261201.zip'
+      - name: Reconstruct exact independently validated source ZIP
         run: |
+          python3 .release-transport/apply-transport-recipe.py original.zip .release-transport/transport-recipe.json ACG-album-1.2.3-full-software-source.pending-20261201-r2.zip > reconstruction-proof.json
           python3 - <<'PY'
-          import hashlib,json,pathlib,shutil
-          files=list(pathlib.Path('candidate').rglob('ACG-album-Setup-1.2.3-Full-universal.dmg'))
-          assert len(files)==1
-          file=files[0]
-          assert file.stat().st_size==1333270824
-          with file.open('rb') as stream: digest=hashlib.file_digest(stream,'sha256').hexdigest()
-          assert digest=='eddc26f6bf6994a0fb0864d15f5473bd590346c1742378c12b487899a1a1f07c'
-          target=pathlib.Path('ACG-album-Setup-1.2.3-Full-universal.pending-20261201.dmg')
-          assert not target.exists()
-          shutil.move(file,target)
-          json.dump({'sourceRun':46588431867,'sourceHead':'c29206403152b25b57b18775dc0d93a924ac0f8d','artifactId':15459157286,'name':target.name,'bytes':target.stat().st_size,'sha256':digest},open('transfer-proof.json','w'),indent=2)
+          import hashlib,json,pathlib,zipfile
+          f=pathlib.Path('ACG-album-1.2.3-full-software-source.pending-20261201-r2.zip')
+          assert f.stat().st_size==297907863
+          with f.open('rb') as stream: sha=hashlib.file_digest(stream,'sha256').hexdigest()
+          assert sha=='bf41ffe2302c90a4e1473113452232bc975b16591a4ffd5fe83bf777d5d591b9'
+          with zipfile.ZipFile(f) as z:
+              assert len(z.infolist())==len(set(z.namelist()))==604 and z.testzip() is None
+          json.dump({'sourceAssetId':816091740,'sourceCommit':'c29206403152b25b57b18775dc0d93a924ac0f8d','name':f.name,'bytes':f.stat().st_size,'sha256':sha,'mode':'exact-raw-zip-reconstruction; outer documentation only; no recompression'},open('source-transfer-proof.json','w'),indent=2)
           PY
-      - name: Upload new pending asset without replacing any existing asset
+      - name: Add only new pending source attachment
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api repos/${{ github.repository }}/releases/448449066 > before.json
           python3 - <<'PY'
           import json
-          release=json.load(open('before.json'))
-          assert release['tag_name']=='v1.2.3'
-          assert all(a['name']!='ACG-album-Setup-1.2.3-Full-universal.pending-20261201.dmg' for a in release['assets'])
+          r=json.load(open('before.json'))
+          assert r['tag_name']=='v1.2.3'
+          assert all(a['name']!='ACG-album-1.2.3-full-software-source.pending-20261201-r2.zip' for a in r['assets'])
           PY
-          gh release upload v1.2.3 ACG-album-Setup-1.2.3-Full-universal.pending-20261201.dmg --repo ${{ github.repository }}
+          gh release upload v1.2.3 ACG-album-1.2.3-full-software-source.pending-20261201-r2.zip --repo ${{ github.repository }}
           gh api repos/${{ github.repository }}/releases/448449066 > after.json
           python3 - <<'PY'
           import json
-          before=json.load(open('before.json')); after=json.load(open('after.json')); proof=json.load(open('transfer-proof.json'))
+          before=json.load(open('before.json')); after=json.load(open('after.json')); proof=json.load(open('source-transfer-proof.json'))
           for field in ('body','tag_name','target_commitish','name','draft','prerelease'): assert before[field]==after[field]
           previous={a['id']:a for a in before['assets']}; current={a['id']:a for a in after['assets']}
           for ident,old in previous.items():
@@ -70,20 +62,19 @@ jobs:
               for field in ('name','size','digest','state'): assert old[field]==current[ident][field]
           added=[a for a in after['assets'] if a['id'] not in previous]
           assert len(added)==1
-          asset=added[0]
-          assert asset['name']==proof['name'] and asset['size']==proof['bytes'] and asset['state']=='uploaded'
-          assert asset['digest']=='sha256:'+proof['sha256']
-          proof['assetId']=asset['id']; proof['publicUrl']=asset['browser_download_url']; proof['oldAssetsUnchanged']=True
-          json.dump(proof,open('transfer-proof.json','w'),indent=2)
+          a=added[0]
+          assert a['name']==proof['name'] and a['size']==proof['bytes'] and a['state']=='uploaded' and a['digest']=='sha256:'+proof['sha256']
+          proof.update(assetId=a['id'],publicUrl=a['browser_download_url'],oldAssetsUnchanged=True)
+          json.dump(proof,open('source-transfer-proof.json','w'),indent=2)
           print(json.dumps(proof))
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: mac-candidate-transfer-proof
+          name: documented-source-transfer-proof
           path: |
-            transfer-proof.json
-            run.json
-            artifact.json
+            source-transfer-proof.json
+            reconstruction-proof.json
+            source-asset.json
             before.json
             after.json
           if-no-files-found: error
