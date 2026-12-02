@@ -3,8 +3,8 @@ name: macOS 1.2.4 Full universal wallpaper-lite candidate
 on:
   workflow_dispatch:
 
-# Publication is deliberately a separate, manual release step after both native
-# reports pass. This workflow cannot modify any existing release or asset.
+# Publication remains a separate step after both native reports pass.
+# This workflow has no release publication or asset mutation commands.
 permissions:
   contents: read
 
@@ -20,11 +20,16 @@ env:
 jobs:
   build-and-verify-intel:
     runs-on: macos-15-intel
+    # GitHub requires push access to read unpublished draft releases.
+    permissions:
+      contents: write
     timeout-minutes: 90
     env:
       ACG_MAC_EXPECT_ARCH: x64
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
           version: 10.11.0
@@ -97,6 +102,8 @@ jobs:
       ACG_MAC_EXPECT_ARCH: arm64
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
           version: 10.11.0
