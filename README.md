@@ -4,20 +4,20 @@
 
 ACG-album 是一款 Windows 本地相册，适合整理游戏 CG、角色插画、动画截图、设定集和日常照片。沿用现有文件夹结构，把收藏变成封面卡片和连续瀑布流；需要时关联 Bangumi 作品与角色资料，让收藏更好看，也更好找。
 
-**当前版本：1.2.3 · Windows x64 · MIT License**
+**当前版本：1.2.4 · Windows x64 · MIT License**
 
 [下载安装](#下载与版本选择) · [主要功能](#主要功能) · [开始使用](#开始使用) · [界面预览](#界面预览)
 
 ## 下载与版本选择
 
-前往 [v1.2.3 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.3)。**普通 Windows 用户、主要联网使用时推荐 Standard；离线数据包不是运行或联网匹配的必需品。** 选择一种程序即可，源码 ZIP 仅供开发者使用。
+前往 [v1.2.4 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.4)。**普通 Windows 用户、主要联网使用时推荐 Standard；离线数据包不是运行或联网匹配的必需品。** 选择一种程序即可，源码 ZIP 仅供开发者使用。
 
 | 版本 | 下载大小 | 随附内容与用途 |
 | --- | ---: | --- |
-| [Windows Electron Standard（推荐）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Standard.exe) | 117.2 MiB | 软件本体；不附离线条目索引，支持联网匹配 |
-| [Windows Electron Full（按需）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Full.exe) | 702.7 MiB | 软件本体＋完整 Bangumi 离线索引；不是额外必装补丁 |
-| [Windows WinUI3 原生版（可选）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-WinUI3-1.2.3-win-x64.zip) | 151.5 MiB | 独立解压版；含字体、壁纸与运行组件，不含 Full 离线索引 |
-| [macOS Electron Full](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Full-universal.dmg) | 1271.5 MiB | Apple Silicon / Intel 通用包；当前仅提供含离线索引的 Full |
+| [Windows Electron Standard（推荐）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.4/ACG-album-Setup-1.2.4-Standard.exe) | 117.2 MiB | 软件本体；不附离线条目索引，支持联网匹配 |
+| [Windows Electron Full（按需）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.4/ACG-album-Setup-1.2.4-Full.exe) | 612.5 MiB | 软件本体＋完整 Bangumi 离线索引；不是额外必装补丁 |
+| [Windows WinUI3 原生版（可选）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.4/ACG-album-WinUI3-1.2.4-win-x64.zip) | 51.1 MiB | 独立解压版；含字体、壁纸与运行组件，不含 Full 离线索引 |
+| [macOS Electron Full](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.4/ACG-album-Setup-1.2.4-Full-universal.dmg) | 1271.5 MiB | Apple Silicon / Intel 通用包；当前仅提供含离线索引的 Full |
 
 Standard 支持本地相册和联网作品/角色匹配、资料与封面补全；Full 是本体加可选离线索引，不是还要另装的资源补丁。Full 数据库本身约 **4.41 GiB**，另需程序和缓存空间；它不包含 Bangumi 封面图片。断网仍可浏览本地文件及已有缓存，但获取新的在线资料需要网络和相应权限。
 
@@ -29,7 +29,7 @@ WinUI3 是独立原生解压版，不含 Full 索引。完整解压后运行 `La
 
 ### macOS Full 完整包
 
-Mac 分发约定为单一完整包 `ACG-album-Setup-1.2.3-Full-universal.dmg`，同一包面向 Apple Silicon 与 Intel，部署目标为 **macOS 12**。附件可用性、文件大小、SHA-256 与验收范围，以 [v1.2.3 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.3) 的实际附件及同一 DMG 的原生双架构报告为准；部署目标不等于已在 macOS 12 真机验收。
+Mac 分发约定为单一完整包 `ACG-album-Setup-1.2.4-Full-universal.dmg`，同一包面向 Apple Silicon 与 Intel，部署目标为 **macOS 12**。附件可用性、文件大小、SHA-256 与验收范围，以 [v1.2.4 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.4) 的实际附件及同一 DMG 的原生双架构报告为准；部署目标不等于已在 macOS 12 真机验收。
 
 完整包须随附 Full 离线索引、两种架构的 Sharp / libvips、HEIC / HEIF WASM 解码资源及对应源码和许可，并保留思源黑体与 OFL。Mac 采用原生 Command 快捷键与 Dock 行为（卡片尺寸使用 Command＋滚轮），个人资料默认保存在 `Documents/ACG-album`，不会默认迁移 Windows 资料库；Token 使用 Electron `safeStorage` 调用系统安全存储。Mac 通过发布页手动下载新 DMG，退出应用后替换 `.app`，不执行 Windows 自动更新或 NSIS 安装事务。
 
