@@ -323,6 +323,332 @@ async function fixture(t, changes = {}) {
   return f;
 }
 
+const busyDetach = (changes = {}) =>
+  Object.assign(new Error('hdiutil detach failed'), {
+    code: 16,
+    signal: null,
+    killed: false,
+    stdout: 'raw detach stdout\n',
+    stderr: 'hdiutil: could not unmount disk2 - Resource busy\n',
+    ...changes
+  });
+function detachScenario(f, results, { diagnosticsFail = false } = {}) {
+  const original = f.deps.runCommand;
+  const state = { calls: [], waits: [], records: [], probes: [], targetRenames: 0 };
+  const rename = f.deps.fileSystem.rename;
+  f.deps.fileSystem.rename = async (source, target) => {
+    if (source === f.app || target === f.app) state.targetRenames++;
+    return rename(source, target);
+  };
+  f.deps.wait = async (ms) => state.waits.push(ms);
+  f.deps.recordDiagnostic = async (record) => {
+    if (diagnosticsFail) throw new Error('diagnostic journal unavailable');
+    state.records.push(record);
+  };
+  f.deps.runCommand = async (command, args, configuration) => {
+    if (command === '/usr/bin/hdiutil' && args[0] === 'detach') {
+      assert.equal(state.targetRenames, 0, 'Detach must complete before target replacement');
+      state.calls.push({ command, args, configuration });
+      assert.ok(results.length, 'No additional detach attempts are permitted');
+      const result = results.shift();
+      if (result instanceof Error) throw result;
+      return result;
+    }
+    if (command === '/usr/sbin/lsof' || (command === '/usr/bin/hdiutil' && args[0] === 'info')) {
+      state.probes.push({ command, args, configuration });
+      if (diagnosticsFail) throw new Error('diagnostic command unavailable');
+      return { stdout: 'raw owned-volume diagnostic\n', stderr: 'raw diagnostic warning\n' };
+    }
+    return original(command, args, configuration);
+  };
+  return state;
+}
+
+for (const busyCount of [1, 2]) {
+  test(`owned-volume busy retries ${busyCount} times and activates only after detach succeeds`, async (t) => {
+    const f = await fixture(t);
+    const state = detachScenario(f, [
+      ...Array.from({ length: busyCount }, (_, index) =>
+        busyDetach(index ? { stderr: 'hdiutil: 卷忙\n' } : {})
+      ),
+      { stdout: 'disk2 ejected\n', stderr: '' }
+    ]);
+    await runInstallation(installationPlan(f.opt), f.deps);
+    assert.equal(state.calls.length, busyCount + 1);
+    assert.deepEqual(state.waits, [500, 1000].slice(0, busyCount));
+    assert.equal(state.probes.length, 3, 'Only the first busy result collects bounded probes');
+    for (const { command, args, configuration } of state.probes) {
+      assert.ok(command === '/usr/sbin/lsof' || command === '/usr/bin/hdiutil');
+      assert.equal(configuration.timeoutMs, 2000);
+      assert.equal(configuration.raw, true);
+      assert.equal(args.includes('-force'), false);
+      assert.equal(args.includes('ps'), false);
+    }
+    assert.deepEqual(state.probes[0].args, ['-nP', '-F0pcftn', '+f', '--', state.calls[0].args[1]]);
+    assert.deepEqual(state.probes[1].args, [
+      '-nP',
+      '-a',
+      '-p',
+      String(process.pid),
+      '-d',
+      'cwd,txt',
+      '-F0pcftn'
+    ]);
+    assert.deepEqual(state.probes[2].args, ['info', '-plist']);
+    const attempts = state.records.filter((record) => record.event === 'detach-attempt');
+    assert.deepEqual(
+      attempts.map((record) => record.code),
+      [...Array(busyCount).fill(16), 0]
+    );
+    assert.equal(attempts[0].stderr, 'hdiutil: could not unmount disk2 - Resource busy\n');
+    assert.equal(attempts[0].stdout, 'raw detach stdout\n');
+    assert.equal(attempts.at(-1).stdout, 'disk2 ejected\n');
+    assert.equal(
+      state.records.some((record) => 'env' in record || 'environment' in record),
+      false
+    );
+    await f.assertPreserved();
+  });
+}
+
+test('busy exhaustion shares one three-attempt budget with finally and preserves the original', async (t) => {
+  const f = await fixture(t);
+  const inode = (await nativeFs.lstat(f.real(f.app), { bigint: true })).ino;
+  const last = busyDetach();
+  const state = detachScenario(f, [busyDetach(), busyDetach(), last]);
+  await assert.rejects(runInstallation(installationPlan(f.opt), f.deps), (error) => error === last);
+  assert.equal(state.calls.length, 3);
+  assert.deepEqual(state.waits, [500, 1000]);
+  assert.equal(state.targetRenames, 0);
+  assert.equal((await nativeFs.lstat(f.real(f.app), { bigint: true })).ino, inode);
+  assert.equal(await f.read(f.opt.executable), '1.1.1');
+  for (const call of state.calls) assert.deepEqual(call.args, ['detach', state.calls[0].args[1]]);
+  assert.ok((await nativeFs.lstat(f.real(state.calls[0].args[1]))).isDirectory());
+  const workspace = (await nativeFs.readdir(f.real('/fixture/Applications'))).find((name) =>
+    name.startsWith('.ACG-album-update-')
+  );
+  assert.ok(
+    (
+      await nativeFs.lstat(f.real('/fixture/Applications/' + workspace + '/incoming.app'))
+    ).isDirectory()
+  );
+  await f.assertPreserved();
+});
+
+for (const changes of [
+  { stderr: 'hdiutil: permission denied\n' },
+  { code: null, signal: 'SIGTERM', killed: true },
+  { signal: 'SIGTERM' },
+  { killed: true },
+  { code: 'ENOENT' },
+  { code: '16' },
+  { code: undefined },
+  { code: 0 },
+  { signal: undefined },
+  { stderr: '', message: 'Resource busy appears only in the message' }
+]) {
+  test('non-retryable detach preserves the exact error: ' + JSON.stringify(changes), async (t) => {
+    const f = await fixture(t);
+    const failure = busyDetach(changes);
+    const state = detachScenario(f, [failure]);
+    await assert.rejects(
+      runInstallation(installationPlan(f.opt), f.deps),
+      (error) => error === failure
+    );
+    assert.equal(state.calls.length, 1);
+    assert.deepEqual(state.waits, []);
+    assert.equal(state.probes.length, 0);
+    assert.equal(state.targetRenames, 0);
+    await f.assertPreserved();
+  });
+}
+
+for (const phase of ['signature', 'copy', 'hash']) {
+  test('work failure and exhausted cleanup preserve both original errors: ' + phase, async (t) => {
+    const f = await fixture(t);
+    const work = new Error('original source ' + phase + ' failure');
+    const last = busyDetach();
+    const state = detachScenario(f, [busyDetach(), busyDetach(), last]);
+    const run = f.deps.runCommand;
+    f.deps.runCommand = async (command, args, configuration) => {
+      if (
+        phase === 'signature' &&
+        command === '/usr/bin/codesign' &&
+        args.at(-1).includes('acg-album-mount-')
+      )
+        throw work;
+      if (phase === 'copy' && command === '/usr/bin/ditto') throw work;
+      return run(command, args, configuration);
+    };
+    const open = f.deps.fileSystem.open;
+    f.deps.fileSystem.open = (file, ...args) => {
+      if (
+        phase === 'hash' &&
+        file.includes('acg-album-mount-') &&
+        file.endsWith('/subjects.sqlite')
+      )
+        throw work;
+      return open(file, ...args);
+    };
+    await assert.rejects(runInstallation(installationPlan(f.opt), f.deps), (error) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause, work);
+      assert.deepEqual(error.errors, [work, last]);
+      return true;
+    });
+    assert.equal(state.calls.length, 3);
+    assert.equal(state.targetRenames, 0);
+    await f.assertPreserved();
+  });
+}
+
+for (const succeeds of [false, true]) {
+  test('diagnostic failures cannot change busy retry outcome: ' + succeeds, async (t) => {
+    const f = await fixture(t);
+    const last = busyDetach();
+    const state = detachScenario(
+      f,
+      succeeds ? [busyDetach(), 'detached\n'] : [busyDetach(), busyDetach(), last],
+      { diagnosticsFail: true }
+    );
+    if (succeeds) await runInstallation(installationPlan(f.opt), f.deps);
+    else
+      await assert.rejects(
+        runInstallation(installationPlan(f.opt), f.deps),
+        (error) => error === last
+      );
+    assert.equal(state.calls.length, succeeds ? 2 : 3);
+    assert.equal(state.probes.length, 3);
+    await f.assertPreserved();
+  });
+}
+
+for (const failure of ['', 'sqlite', 'fat']) {
+  test(
+    'source SQLite and FAT handles are closed before detach: ' + (failure || 'success'),
+    async (t) => {
+      const f = await fixture(t);
+      const opened = [];
+      const active = new Set();
+      const open = f.deps.fileSystem.open;
+      f.deps.fileSystem.open = async (file, ...args) => {
+        const handle = await open(file, ...args);
+        opened.push(file);
+        active.add(handle);
+        const source = file.includes('acg-album-mount-');
+        return {
+          stat: (...values) => handle.stat(...values),
+          read: (...values) => {
+            if (source && failure === 'fat' && file.endsWith('/MacOS/ACG-album'))
+              throw new Error('source FAT read failure');
+            return handle.read(...values);
+          },
+          createReadStream: (...values) => {
+            if (source && failure === 'sqlite' && file.endsWith('/subjects.sqlite'))
+              return (async function* () {
+                throw new Error('source SQLite read failure');
+              })();
+            return handle.createReadStream(...values);
+          },
+          close: async () => {
+            try {
+              await handle.close();
+            } finally {
+              active.delete(handle);
+            }
+          }
+        };
+      };
+      const run = f.deps.runCommand;
+      f.deps.runCommand = async (command, args, configuration) => {
+        if (command === '/usr/bin/hdiutil' && args[0] === 'detach') assert.equal(active.size, 0);
+        return run(command, args, configuration);
+      };
+      if (failure)
+        await assert.rejects(
+          runInstallation(installationPlan(f.opt), f.deps),
+          /source .* read failure/
+        );
+      else await runInstallation(installationPlan(f.opt), f.deps);
+      assert.equal(active.size, 0);
+      assert.ok(
+        opened.some(
+          (file) => file.includes('acg-album-mount-') && file.endsWith('/MacOS/ACG-album')
+        )
+      );
+      if (failure !== 'fat')
+        assert.ok(
+          opened.some(
+            (file) => file.includes('acg-album-mount-') && file.endsWith('/subjects.sqlite')
+          )
+        );
+      await f.assertPreserved();
+    }
+  );
+}
+
+async function nativeHelperReport(fileSystem = nativeFs, log = console) {
+  const source = await nativeFs.readFile(
+    nativePath.join(__dirname, '../scripts/check-mac-update.cjs'),
+    'utf8'
+  );
+  const module = { exports: {} };
+  require('node:vm').runInNewContext(source + '\nmodule.exports = helperReport;', {
+    module,
+    console: log,
+    require(name) {
+      if (name === 'node:fs/promises') return fileSystem;
+      if (name.startsWith('./')) return {};
+      return require(name);
+    }
+  });
+  return module.exports;
+}
+for (const succeeds of [false, true]) {
+  test(
+    'native report preserves raw detach sidecar on helper ' + (succeeds ? 'success' : 'failure'),
+    async (t) => {
+      const f = await fixture(t);
+      const log = f.real('/fixture/download/install.log');
+      const artifact = f.real('/fixture/profile/helper.log');
+      const raw = succeeds ? '{"ok":true}' : 'Error: original helper detach failure\n';
+      const sidecar = '{"event":"detach-attempt","stderr":"raw busy\\n"}\n';
+      await nativeFs.writeFile(log, raw);
+      await nativeFs.writeFile(f.real('/fixture/download/detach-diagnostics.jsonl'), sidecar);
+      const report = await nativeHelperReport();
+      if (succeeds) assert.equal((await report(log, artifact)).ok, true);
+      else await assert.rejects(report(log, artifact), /Standalone helper failed/);
+      assert.equal(await nativeFs.readFile(artifact, 'utf8'), raw);
+      assert.equal(
+        await nativeFs.readFile(f.real('/fixture/profile/helper-detach-diagnostics.jsonl'), 'utf8'),
+        sidecar
+      );
+    }
+  );
+}
+test('native report journal-copy failure preserves the original helper error', async (t) => {
+  const f = await fixture(t);
+  const log = f.real('/fixture/download/install.log');
+  await nativeFs.writeFile(log, 'Error: original helper failure\n');
+  const warnings = [];
+  const report = await nativeHelperReport(
+    {
+      ...nativeFs,
+      copyFile: async (_source, _target, flags) => {
+        assert.equal(flags, nativeFs.constants.COPYFILE_EXCL);
+        throw Object.assign(new Error('sidecar copy denied'), { code: 'EACCES' });
+      }
+    },
+    { error: (message) => warnings.push(message) }
+  );
+  await assert.rejects(
+    report(log, f.real('/fixture/profile/helper.log')),
+    /Standalone helper failed/
+  );
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /sidecar copy denied/);
+});
+
 test('native fixtures preserve canonical path round trips and executable access', async (t) => {
   const f = await fixture(t);
   assert.equal(await nativeFs.realpath(f.root), f.root);

@@ -116,15 +116,17 @@ function installationPlan({
 function dependencies(options = {}) {
   return {
     fileSystem: fs,
-    runCommand: async (command, args, { timeoutMs = 30000 } = {}) =>
-      (
-        await exec(command, args, {
-          encoding: 'utf8',
-          timeout: timeoutMs,
-          maxBuffer: 1024 * 1024,
-          windowsHide: true
-        })
-      ).stdout.trim(),
+    runCommand: async (command, args, { timeoutMs = 30000, raw = false } = {}) => {
+      const result = await exec(command, args, {
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        maxBuffer: 1024 * 1024,
+        windowsHide: true
+      });
+      return raw ? result : result.stdout.trim();
+    },
+    wait: delay,
+    recordDiagnostic: async () => {},
     spawnProcess: spawn,
     waitForParent: async (pid) => {
       const deadline = Date.now() + 120000;
@@ -526,6 +528,110 @@ async function renameIntoReservation(source, destination, reservationIdentity, f
   await fileSystem.rename(source, destination);
   return fileIdentity(destination, fileSystem);
 }
+function errorDetails(error, depth = 0) {
+  return {
+    name: error?.name,
+    message: String(error?.message ?? error),
+    stack: error?.stack,
+    code: error?.code ?? null,
+    signal: error?.signal ?? null,
+    killed: error?.killed === true,
+    stdout: String(error?.stdout ?? ''),
+    stderr: String(error?.stderr ?? ''),
+    ...(depth < 3 && error?.cause ? { cause: errorDetails(error.cause, depth + 1) } : {}),
+    ...(depth < 3 && error instanceof AggregateError
+      ? { errors: error.errors.map((item) => errorDetails(item, depth + 1)) }
+      : {})
+  };
+}
+async function recordDiagnostic(deps, record) {
+  try {
+    await deps.recordDiagnostic({ at: new Date().toISOString(), ...record });
+  } catch {
+    // Diagnostics must never change installation, retry or recovery decisions.
+  }
+}
+async function diagnoseBusyMount(mount, deps) {
+  await recordDiagnostic(deps, {
+    event: 'busy-helper',
+    mount,
+    pid: process.pid,
+    ppid: process.ppid,
+    executable: process.execPath,
+    cwd: process.cwd()
+  });
+  const probes = [
+    ['/usr/sbin/lsof', ['-nP', '-F0pcftn', '+f', '--', mount]],
+    ['/usr/sbin/lsof', ['-nP', '-a', '-p', String(process.pid), '-d', 'cwd,txt', '-F0pcftn']],
+    ['/usr/bin/hdiutil', ['info', '-plist']]
+  ];
+  for (const [command, args] of probes) {
+    try {
+      const result = await deps.runCommand(command, args, { timeoutMs: 2000, raw: true });
+      await recordDiagnostic(deps, {
+        event: 'busy-probe',
+        mount,
+        command,
+        args,
+        code: 0,
+        stdout: String(result?.stdout ?? result ?? ''),
+        stderr: String(result?.stderr ?? '')
+      });
+    } catch (error) {
+      await recordDiagnostic(deps, {
+        event: 'busy-probe',
+        mount,
+        command,
+        args,
+        ...errorDetails(error)
+      });
+    }
+  }
+}
+async function detachOwnedMount(mount, state, deps) {
+  const command = '/usr/bin/hdiutil';
+  const args = ['detach', mount];
+  while (state.attempts < 3) {
+    const attempt = ++state.attempts;
+    try {
+      const result = await deps.runCommand(command, args, { timeoutMs: 30000, raw: true });
+      await recordDiagnostic(deps, {
+        event: 'detach-attempt',
+        mount,
+        command,
+        args,
+        attempt,
+        code: 0,
+        stdout: String(result?.stdout ?? result ?? ''),
+        stderr: String(result?.stderr ?? '')
+      });
+      return;
+    } catch (error) {
+      await recordDiagnostic(deps, {
+        event: 'detach-attempt',
+        mount,
+        command,
+        args,
+        attempt,
+        ...errorDetails(error)
+      });
+      const busy =
+        Number.isInteger(error?.code) &&
+        error.code > 0 &&
+        error.signal === null &&
+        !error.killed &&
+        /\bResource busy\b|(?:卷|资源)(?:正)?忙/i.test(String(error.stderr ?? ''));
+      if (!busy) throw error;
+      if (attempt === 1) {
+        try {
+          await diagnoseBusyMount(mount, deps);
+        } catch {}
+      }
+      if (attempt === 3) throw error;
+      await deps.wait([500, 1000][attempt - 1]);
+    }
+  }
+}
 async function runInstallation(input, options = {}) {
   const deps = dependencies(options);
   const { fileSystem, runCommand } = deps;
@@ -546,6 +652,7 @@ async function runInstallation(input, options = {}) {
     backedUp = false,
     activatedIdentity;
   let failure;
+  const detachState = { attempts: 0 };
   try {
     plan = await preflightInstallation(input, deps);
     workspace = await ownedDirectory(
@@ -576,7 +683,7 @@ async function runInstallation(input, options = {}) {
       expectedIndexIdentity: replacement.indexIdentity
     });
     // Release the source volume before activation. A detach failure is still safe.
-    await runCommand('/usr/bin/hdiutil', ['detach', mount], { timeoutMs: 30000 });
+    await detachOwnedMount(mount, detachState, deps);
     mounted = false;
     await preflightInstallation(plan, deps); // Target identity, protected ancestors and DMG hash again.
     const backup = path.join(workspace, 'backup.app'); // Private workspace, destination has never existed.
@@ -640,11 +747,24 @@ async function runInstallation(input, options = {}) {
     }
     throw error;
   } finally {
-    if (mounted) {
+    // One budget per owned mount: a failed main-path detach must not start a
+    // second retry series in finally. Earlier work failures still need cleanup.
+    if (mounted && detachState.attempts === 0) {
       try {
-        await runCommand('/usr/bin/hdiutil', ['detach', mount], { timeoutMs: 30000 });
+        await detachOwnedMount(mount, detachState, deps);
+        mounted = false;
       } catch (error) {
         if (!failure) throw error;
+        await recordDiagnostic(deps, {
+          event: 'cleanup-detach-failure',
+          workError: errorDetails(failure),
+          detachError: errorDetails(error)
+        });
+        throw new AggregateError(
+          [failure, error],
+          'Mac update and owned-volume detach both failed.',
+          { cause: failure }
+        );
       }
     }
     // No recursive cleanup: backup, failed payload and diagnostics remain owned
@@ -718,12 +838,26 @@ if (require.main === module && process.argv[2] === '--apply-mac-update') {
     const plan = JSON.parse(await fs.readFile(planFile, 'utf8'));
     if (plan.parentPid !== process.ppid)
       throw new Error('Update helper is not attached to its own application parent.');
-    await fs.writeFile(path.join(path.dirname(planFile), 'ready'), 'ready', {
-      flag: 'wx',
-      mode: 0o600
-    });
+    // The journal lives beside the copied helper, never on its source volume.
+    // Failure to collect diagnostics must not change an update's outcome.
+    let journal;
     try {
-      const result = await runInstallation(plan);
+      journal = await fs.open(
+        path.join(path.dirname(planFile), 'detach-diagnostics.jsonl'),
+        'wx',
+        0o600
+      );
+    } catch {}
+    try {
+      await fs.writeFile(path.join(path.dirname(planFile), 'ready'), 'ready', {
+        flag: 'wx',
+        mode: 0o600
+      });
+      const result = await runInstallation(plan, {
+        recordDiagnostic: async (record) => {
+          if (journal) await journal.appendFile(JSON.stringify(record) + '\n');
+        }
+      });
       await fs.writeFile(
         path.join(path.dirname(planFile), 'install.log'),
         JSON.stringify({ ok: true, ...result }),
@@ -732,10 +866,12 @@ if (require.main === module && process.argv[2] === '--apply-mac-update') {
     } catch (error) {
       await fs.writeFile(
         path.join(path.dirname(planFile), 'install.log'),
-        error.stack || String(error),
+        (error.stack || String(error)) + '\n' + JSON.stringify(errorDetails(error)),
         { flag: 'wx', mode: 0o600 }
       );
       throw error;
+    } finally {
+      if (journal) await journal.close().catch(() => {});
     }
   })().catch((error) => {
     console.error(error);

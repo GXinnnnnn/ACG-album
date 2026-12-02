@@ -166,6 +166,7 @@ async function ownedRestartPid(executable, profile) {
 async function helperReport(log, artifact) {
   let raw = '';
   let firstContent = 0;
+  let failure;
   try {
     return await until(async () => {
       raw = await fs.readFile(log, 'utf8');
@@ -178,9 +179,24 @@ async function helperReport(log, artifact) {
         return null; // Bounded retry for an incomplete success JSON write.
       }
     });
+  } catch (error) {
+    failure = error;
+    throw error;
   } finally {
-    // Preserve even plain-text helper errors/partial JSON outside the temporary installation.
-    await fs.writeFile(artifact, raw || '[No helper result bytes observed before failure/timeout]\n', { flag: 'wx' });
+    // Preserve raw results and the private detach journal even when the helper fails.
+    const preservationErrors = [];
+    try {
+      await fs.writeFile(artifact, raw || '[No helper result bytes observed before failure/timeout]\n', { flag: 'wx' });
+    } catch (error) { preservationErrors.push(error); }
+    try {
+      await fs.copyFile(path.join(path.dirname(log), 'detach-diagnostics.jsonl'),
+        path.join(path.dirname(artifact), path.basename(artifact, '.log') + '-detach-diagnostics.jsonl'),
+        fs.constants.COPYFILE_EXCL);
+    } catch (error) { if (error.code !== 'ENOENT') preservationErrors.push(error); }
+    if (preservationErrors.length) {
+      if (!failure) throw new AggregateError(preservationErrors, 'Could not preserve helper artifacts');
+      console.error('Could not preserve all helper artifacts: ' + preservationErrors.map(error => error.stack || String(error)).join('\n'));
+    }
   }
 }
 async function main() {
