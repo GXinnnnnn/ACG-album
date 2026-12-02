@@ -102,7 +102,10 @@ function fatExecutable({
 }
 
 async function fixture(t, changes = {}) {
-  const root = await nativeFs.mkdtemp(nativePath.join(os.tmpdir(), 'acg-mac-install-test-'));
+  // macOS tmpdir may use /var while realpath returns /private/var.
+  const root = await nativeFs.realpath(
+    await nativeFs.mkdtemp(nativePath.join(os.tmpdir(), 'acg-mac-install-test-'))
+  );
   // Only this invocation's explicitly created fixture is removed.
   t.after(() => nativeFs.rm(root, { recursive: true, force: true }));
   const real = (value) => {
@@ -139,6 +142,7 @@ async function fixture(t, changes = {}) {
       real(destination + '/Contents/MacOS/ACG-album'),
       fatExecutable({ version })
     );
+    await nativeFs.chmod(real(destination + '/Contents/MacOS/ACG-album'), 0o755);
     const database = Buffer.alloc(512);
     database.write('SQLite format 3\0');
     database.writeUInt16BE(512, 16);
@@ -318,6 +322,18 @@ async function fixture(t, changes = {}) {
   };
   return f;
 }
+
+test('native fixtures preserve canonical path round trips and executable access', async (t) => {
+  const f = await fixture(t);
+  assert.equal(await nativeFs.realpath(f.root), f.root);
+  for (const executable of [
+    f.opt.executable,
+    '/fixture/payload/ACG-album.app/Contents/MacOS/ACG-album'
+  ]) {
+    assert.equal(f.virtual(await nativeFs.realpath(f.real(executable))), executable);
+    await nativeFs.access(f.real(executable), nativeFs.constants.X_OK);
+  }
+});
 
 test('preflight validates original signed identity, external profiles and whole DMG without mounting', async (t) => {
   const f = await fixture(t);

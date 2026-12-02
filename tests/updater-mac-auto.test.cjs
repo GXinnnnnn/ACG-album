@@ -29,7 +29,10 @@ const offer = () => ({
 const argumentsForInstall = { confirm: true, repository, version, edition: 'full', mode: 'full' };
 
 async function fixture(t, options = {}) {
-  const nativeRoot = await fs.mkdtemp(nativePath.join(os.tmpdir(), 'acg-mac-service-'));
+  // Keep native-to-virtual paths stable across macOS /var -> /private/var.
+  const nativeRoot = await fs.realpath(
+    await fs.mkdtemp(nativePath.join(os.tmpdir(), 'acg-mac-service-'))
+  );
   t.after(() => fs.rm(nativeRoot, { recursive: true, force: true }));
   const root = '/fixture';
   // A synthetic POSIX host lets the production Mac plan run unchanged on Windows.
@@ -253,6 +256,8 @@ for (const options of [
 
 test('Mac download canonicalizes temp and keeps Full DMG verified until explicit handoff', async (t) => {
   const f = await fixture(t);
+  for (const directory of [f.paths.temp, f.paths.data, f.paths.userData])
+    assert.equal(await fs.realpath(f.real(directory)), f.real(directory));
   const release = await f.service.setRelease({
     ...offer(),
     assets: [
