@@ -233,6 +233,12 @@ test('rate-limited API falls back to a public HEAD redirect for stable versions'
         fetch: async (url, options) => {
           requests.push(url);
           if (requests.length === 1) return response(status);
+          if (requests.length === 3) {
+            assert.equal(url, `https://github.com/fixture-owner/fixture-repo/releases/download/${tag}/ACG-album-Update-Manifest-${tag.slice(1)}.json`);
+            assert.equal(options.credentials, 'omit');
+            assert.equal(options.redirect, 'manual');
+            return response(404);
+          }
           assert.equal(url, 'https://github.com/fixture-owner/fixture-repo/releases/latest');
           assert.equal(options.method, 'HEAD');
           assert.equal(options.redirect, 'follow');
@@ -247,7 +253,8 @@ test('rate-limited API falls back to a public HEAD redirect for stable versions'
       const result = await h.check();
       assert.equal(result.status, expected);
       assert.equal(result.latestVersion, tag.slice(1));
-      assert.equal(requests.length, 2);
+      assert.equal(result.assets.length, 0);
+      assert.equal(requests.length, 3);
     }
   }
 });

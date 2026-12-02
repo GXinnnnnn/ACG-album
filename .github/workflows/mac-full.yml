@@ -1,4 +1,4 @@
-name: macOS 1.2.4 Full universal wallpaper-lite candidate
+name: macOS 1.2.5 Full universal manual-update candidate
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  ACG_MAC_OUTPUT: ${{ github.workspace }}/release/mac-1.2.4
+  ACG_MAC_OUTPUT: ${{ github.workspace }}/release/mac-1.2.5
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
   HOMEBREW_NO_AUTO_UPDATE: '1'
 
@@ -48,6 +48,8 @@ jobs:
         env:
           ACG_MAC_FS_EVIDENCE: ${{ runner.temp }}/mac-filesystems-x64.json
         run: node scripts/check-mac-filesystems.cjs
+      - name: Check manual updater and shared-resource contracts
+        run: node --test tests/update-mac-install.test.cjs tests/updater-mac-auto.test.cjs tests/update-metadata.test.cjs tests/updater-index-tree.test.cjs tests/updater-panel.test.cjs tests/offline-resources.test.cjs tests/application-resource-lifecycle.test.cjs
       - name: Install NSIS archive reader
         run: |
           if ! command -v 7zz >/dev/null; then brew install sevenzip; fi
@@ -62,7 +64,7 @@ jobs:
           else
             python3 scripts/acquire-mac-native-source.py "$RUNNER_TEMP/acg-native-source-input"
           fi
-      - name: Download exact Full input from draft v1.2.4 and verify local bytes
+      - name: Download exact Full input from draft v1.2.5 and verify local bytes
         timeout-minutes: 25
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,25 +73,28 @@ jobs:
         run: node scripts/build-mac-full.cjs
       - name: Verify mounted DMG, both Mach-O slices and native Intel GUI
         run: node scripts/check-mac-full.cjs
+      - name: Verify standalone updater success and real rollback on native Intel
+        run: node scripts/check-mac-update.cjs
       - name: Preserve Intel diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mac-1.2.4-verification-x64
+          name: mac-1.2.5-verification-x64
           path: |
-            release/mac-1.2.4/verification-x64/*.json
-            release/mac-1.2.4/verification-x64/*.png
+            release/mac-1.2.5/verification-x64/*.json
+            release/mac-1.2.5/verification-x64/*.png
+            release/mac-1.2.5/verification-x64/manual-update/
             ${{ runner.temp }}/mac-filesystems-x64.json
           if-no-files-found: warn
           retention-days: 14
       - name: Preserve candidate for native Apple Silicon verification
         uses: actions/upload-artifact@v4
         with:
-          name: mac-1.2.4-full-universal-candidate
+          name: mac-1.2.5-full-universal-candidate
           path: |
-            release/mac-1.2.4/ACG-album-Setup-1.2.4-Full-universal.dmg
-            release/mac-1.2.4/SHA256SUMS.mac.txt
-            release/mac-1.2.4/build-report.json
+            release/mac-1.2.5/ACG-album-Setup-1.2.5-Full-universal.dmg
+            release/mac-1.2.5/SHA256SUMS.mac.txt
+            release/mac-1.2.5/build-report.json
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
@@ -121,20 +126,25 @@ jobs:
         env:
           ACG_MAC_FS_EVIDENCE: ${{ runner.temp }}/mac-filesystems-arm64.json
         run: node scripts/check-mac-filesystems.cjs
+      - name: Check manual updater and shared-resource contracts
+        run: node --test tests/update-mac-install.test.cjs tests/updater-mac-auto.test.cjs tests/update-metadata.test.cjs tests/updater-index-tree.test.cjs tests/updater-panel.test.cjs tests/offline-resources.test.cjs tests/application-resource-lifecycle.test.cjs
       - uses: actions/download-artifact@v4
         with:
-          name: mac-1.2.4-full-universal-candidate
-          path: release/mac-1.2.4
+          name: mac-1.2.5-full-universal-candidate
+          path: release/mac-1.2.5
       - name: Verify the same DMG on native Apple Silicon
         run: node scripts/check-mac-full.cjs
+      - name: Verify standalone updater success and real rollback on native Apple Silicon
+        run: node scripts/check-mac-update.cjs
       - name: Preserve Apple Silicon diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mac-1.2.4-verification-arm64
+          name: mac-1.2.5-verification-arm64
           path: |
-            release/mac-1.2.4/verification-arm64/*.json
-            release/mac-1.2.4/verification-arm64/*.png
+            release/mac-1.2.5/verification-arm64/*.json
+            release/mac-1.2.5/verification-arm64/*.png
+            release/mac-1.2.5/verification-arm64/manual-update/
             ${{ runner.temp }}/mac-filesystems-arm64.json
           if-no-files-found: warn
           retention-days: 14

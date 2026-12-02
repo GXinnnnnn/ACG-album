@@ -64,10 +64,11 @@ const { createBangumiCache } = require('./bangumi-cache.cjs');
 const cacheDirectory = require('./cache-directory.cjs');
 const { createImagePreview, sniffImage } = require('./image-preview.cjs');
 const heifDecoder = require('./heif-decoder.cjs').createHeifDecoder();
-const localIndex = require('./local-index.cjs').createLocalIndex({
+const openLocalIndex = () => require('./local-index.cjs').createLocalIndex({
   localIndexPath: workerData.localIndexPath,
   resourcesPath: workerData.resourcesPath || process.resourcesPath
 });
+let localIndex = openLocalIndex();
 const accessScope = () =>
   createHash('sha256')
     .update('ACGAlbum Bangumi cache v1\0' + String(workerData.token || '').trim())
@@ -344,7 +345,12 @@ const characters = createCharacterLibrary({
   run,
   getNode,
   hydrate,
-  localIndex,
+  // Character operations outlive a reader replacement after resource completion.
+  localIndex: {
+    status: () => localIndex.status(),
+    search: (options) => localIndex.search(options),
+    readCharacter: (id) => localIndex.readCharacter(id)
+  },
   policy: matchPolicy,
   api,
   assertLive: assertMatchLive,
@@ -4559,6 +4565,8 @@ async function relinkNode({ id, path: selectedPath }, folderRelocation) {
 const methods = {
   getRootMatchPolicy,
   setRootMatchPolicy,
+  closeLocalIndex: () => { localIndex.close(); return localIndex.status(); },
+  reloadLocalIndex: () => { localIndex.close(); localIndex = openLocalIndex(); return localIndex.status(); },
   localIndexStatus: () => localIndex.status(),
   searchLocalIndex: (args) => localIndex.search(args),
   statistics: () => summary.request('statistics'),

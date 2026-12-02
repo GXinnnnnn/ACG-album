@@ -1,9 +1,9 @@
 {
-  "version": "1.2.4",
-  "installer": "ACG-album-Setup-1.2.4-Full.exe",
-  "installerUrl": "https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.4/ACG-album-Setup-1.2.4-Full.exe",
-  "installerBytes": 642244788,
-  "installerSha256": "8b6cca54f5dec3ddd05287017de01f2696e04ad9d94ce84670a81ef8402478ff",
+  "version": "1.2.5",
+  "installer": "ACG-album-Setup-1.2.5-Full.exe",
+  "installerUrl": "https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-Setup-1.2.5-Full.exe",
+  "installerBytes": 642310772,
+  "installerSha256": "2544162fa03aab6307a47bc5d8e35589b4ab0225201c69f1f18197df674c1a18",
   "bytes": 4734013440,
   "sha256": "d4aea4e16c0b2aacf00c2947c66fb8d78428a4a9103f257f4f458e67c77787ff"
 }

@@ -1,16 +1,15 @@
 # 安装与使用
 
-本文适用于 Windows x64。当前正式版本为 **1.2.3 · 2026-11-16**，变化见 [1.2.3 说明](RELEASE_NOTES_1.2.3.md)，完整功能见 [README](../README.md)。从对应 Release 下载完整安装包，并按随附大小与 SHA-256 清单核对；本轮源码与成品的验证范围和结果以同一 Release 的 `VALIDATION_REPORT.md` 为准。
+本文适用于 Windows x64。当前正式版本为 **1.2.5 · 2026-12-02**，变化见 [更新记录](CHANGELOG.md)，完整功能见 [README](../README.md)。从对应 Release 下载完整安装包，并按随附大小与 SHA-256 清单核对；本轮源码与成品的验证范围和结果以同一 Release 的 `VALIDATION_REPORT.md` 为准。
 
 ## 选择安装包
 
-打开 [1.2.3 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.3)，三种安装包选择一种即可：
+打开 [1.2.5 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.5)，选择 Standard 或 Full 即可；Lite 为历史受支持版型，当前不提供新的 Lite 安装包：
 
 | 版本     | 下载                                                                                                                                     | 随附内容                                                   |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Standard | [ACG-album-Setup-1.2.3-Standard.exe](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Standard.exe) | 软件本体，不附带离线 Bangumi 索引，可联网匹配              |
-| Lite     | [ACG-album-Setup-1.2.3-Lite.exe](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Lite.exe)         | 软件本体与精简名称、别名、类型及关联索引，日常使用推荐     |
-| Full     | [ACG-album-Setup-1.2.3-Full.exe](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Full.exe)         | 软件本体与完整离线资料，额外保留长简介、infobox 和原始记录 |
+| Standard | [ACG-album-Setup-1.2.5-Standard.exe](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-Setup-1.2.5-Standard.exe) | 软件本体，不附带离线 Bangumi 索引，可联网匹配              |
+| Full     | [ACG-album-Setup-1.2.5-Full.exe](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-Setup-1.2.5-Full.exe)         | 软件本体与完整离线资料，额外保留长简介、infobox 和原始记录 |
 
 Lite 和 Full 的名称覆盖及匹配规则相同，Full 不会仅因资料更完整而提高识别准确度。所有版本都不附带封面图片；在线封面、当前详情和受限条目访问仍取决于网络及账号权限。数据库快照、来源与占用说明见 [本地检索数据说明](LOCAL_SEARCH_DATA.md)。最终安装包大小、随附索引和 SHA-256 以正式发布附件为准。
 
@@ -37,21 +36,21 @@ Standard、Lite、Full 使用同一应用身份与个人资料格式。退出相
 3. 原始图片、视频和目录另行备份。若缓存另存，希望保留已下载封面、简介与缩略图，也备份实际缓存目录。
 4. 保留原启动器的 `ACG_DATA_DIR` 等资料参数，避免升级后误用空目录。安装目标应是程序目录，不能用个人资料或原图目录作为安装目录。
 
-**旧版用户可更新到 1.2.3。请从上方 v1.2.3 发布页核对完整安装包或受信任的本体清单，退出程序后更新。** 保留原资料路径及启动参数，勿把个人资料目录用作程序安装目录。
+**旧版用户可更新到 1.2.5。请从上方 v1.2.5 发布页核对完整安装包或受信任的本体清单，退出程序后更新。** 保留原资料路径及启动参数，勿把个人资料目录用作程序安装目录。
 
-应用内「检查更新」读取正式 Release。本体载荷、资源身份、平台、数据版本和读取兼容性均通过校验时，可以仅下载本体并保留原索引；缺少可信清单、资源变化或需要切换版型时提供完整安装包或 GitHub 手动下载入口。版型按实际随包索引识别，只有确认索引目录不存在才判为 Standard；清单损坏、未知协议或路径不可信时停止默认下载，需明确选择。
+从「偏好设置 → 应用 → 应用更新」手动检查正式 Release，不随启动自动检查。已是最新版本时仅显示「当前已是最新版本」；有新版时自动匹配实际安装内容并开始下载，不再选择更新版型或方式。清单损坏、对应文件缺失、权限不足或路径不可信时显示错误及发布页入口，不猜测版型、不安装未经校验的文件。
 
-由用户确认下载与安装，弹窗显示实际字节进度、失败说明和可点击的 GitHub 发布链接。自动安装还要求当前程序有可信的逐文件运行时所有权清单，完整安装器必须生成目标版本的新清单；安装与回滚按文件大小和 SHA-256 验证。缺少清单、存在未知文件或校验失败时停止自动安装，按发布页提示手动完整覆盖；旧安装器没有新协议清单时不能直接视为支持自动安装。失败恢复原程序与资源，保留原随包索引与个人资料；旧应用自带、已按原始 SHA-256 确认的专有字体迁至私有恢复备份，不带入新运行目录，未知文件不删除。普通 Standard 安装器不能当作保留 Full 资源的本体更新包。
+下载页面显示实际进度，校验成功后自动退出、安装并重新打开，无需再次确认安装。自动安装还要求当前程序有可信的逐文件运行时所有权清单，完整安装器必须生成目标版本的新清单；安装与回滚按文件大小和 SHA-256 验证。缺少清单、存在未知文件或校验失败时停止自动安装，按发布页提示手动完整覆盖；旧安装器没有新协议清单时不能直接视为支持自动安装。失败恢复原程序与资源，保留原随包索引与个人资料；旧应用自带、已按原始 SHA-256 确认的专有字体迁至私有恢复备份，不带入新运行目录，未知文件不删除。普通 Standard 安装器不能当作保留 Full 资源的本体更新包。
 
-「本地资料检索 → 资料库补全 / 下载」继续提供 Lite / Full 入口。卸载默认保留应用数据。真实 Windows NSIS 覆盖安装、UAC 与系统重启全链路尚未在用户环境端到端实测；本轮正式验收以本次发布随附的报告为准。
+「偏好设置 → 应用」的应用更新与退出之间增加「补全离线资源包」。它下载官方共用 gzip，校验后安装到软件内部的 `resources/local-index`；Mac 为 `.app/Contents/Resources/local-index`。WinUI3 设置中也可补全到程序目录 `local-index`。已有受支持完整索引时直接识别；未知文件、未提交写入和不可写目录会中止，不改装到个人资料目录。卸载默认保留应用数据。真实 Windows NSIS 覆盖安装、UAC 与系统重启全链路尚未在用户环境端到端实测；本轮正式验收以本次发布随附的报告为准。
 
 旧版本可能不识别新版数据库字段。需要回退时先保留当前完整备份，再使用与旧程序对应的资料副本；不要让旧程序反复写入唯一一份新版资料库。
 
 ## macOS Full 完整包
 
-Mac 分发采用 `ACG-album-Setup-1.2.3-Full-universal.dmg` 一个完整包，面向 Apple Silicon（arm64）与 Intel（x64），部署目标为 **macOS 12**，不另增 Mac Standard / Lite 安装包或独立源码下载包。最低版本依据 Electron 40.10.6 与固定 Chromium 144 依赖；成品须核对 `Info.plist` 及每个 Mach-O 的最低系统要求。macOS 12 是部署目标，实际真机覆盖范围以验收报告为准；macOS 15 CI 结果不能作为 macOS 12 真机验证。
+Mac 分发采用 `ACG-album-Setup-1.2.5-Full-universal.dmg` 一个完整包，面向 Apple Silicon（arm64）与 Intel（x64），部署目标为 **macOS 12**，不另增 Mac Standard / Lite 安装包或独立源码下载包。最低版本依据 Electron 40.10.6 与固定 Chromium 144 依赖；成品须核对 `Info.plist` 及每个 Mach-O 的最低系统要求。macOS 12 是部署目标，实际真机覆盖范围以验收报告为准；macOS 15 CI 结果不能作为 macOS 12 真机验证。
 
-安装前以 [v1.2.3 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.3) 的实际附件、SHA-256 和同一 DMG 的原生 Intel / Apple Silicon 验收报告确认分发范围；Windows 验证报告或局部 Mac CI 通过不能替代完整成品验收。
+安装前以 [v1.2.5 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.5) 的实际附件、SHA-256 和同一 DMG 的原生 Intel / Apple Silicon 验收报告确认分发范围；Windows 验证报告或局部 Mac CI 通过不能替代完整成品验收。
 
 ### 安装与首次打开
 
@@ -62,13 +61,13 @@ Mac 分发采用 `ACG-album-Setup-1.2.3-Full-universal.dmg` 一个完整包，�
 
 完整包资源须位于 `ACG-album.app/Contents/Resources/`：完整只读索引在 `local-index`，HEIC / HEIF 工厂、WASM、对应源码与许可在 `codecs/libheif`，Sharp / libvips 包含 arm64 和 x64 两套原生模块及匹配的源码、构建材料和许可；保留思源黑体与 OFL，这些内容须随同一个 DMG 提供。两架构的二进制加载、离线格式解码及源码交付完整性均须在最终成品中核对，详见 [构建说明](../BUILDING.md) 与 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
-### Mac 资料、隐私与手动更新
+### Mac 资料、隐私与更新
 
 Mac 新资料默认位于系统「文稿 / Documents」中的 `ACG-album`，即通常的 `~/Documents/ACG-album`，实际目录以设置页和显式 `ACG_DATA_DIR` 为准。不会默认发现或搬迁 Windows 资料库；Windows 绝对路径与 Mac 路径不同，直接复制数据库不等于图库已迁移。保留原始图库、人工整理和原资料备份，迁移后应逐项核对目录关联。
 
 Token 通过 Electron `safeStorage` 使用系统安全存储，在 Mac 上依赖系统钥匙串；复制资料库或更换账号、电脑后可能需要重新授权。原始图片、视频与另存的缓存继续分别备份。更新前从设置核对实际路径，正常退出后备份完整资料目录。
 
-Mac 不执行 Windows 的自动下载安装、本体更新与 NSIS 更新事务。更新需前往发布页手动下载对应的新 DMG，核对摘要，正常退出相册，再在「应用程序」中替换 `ACG-album.app`；保留个人资料与原图。应用内发布链接也不表示能够在 Mac 自动安装。每次分发的兼容性与验收范围均以本次 Mac 同一 DMG 的双架构报告和 SHA-256 为准。
+Mac 同样从应用设置手动检查，自动下载并校验 Full DMG，随后退出、替换同一安装位置的应用并重新打开；个人资料、设置与自定义壁纸保持原位。更新需要安装位置可写，失败时保留备份并显示错误；不运行 Windows NSIS 事务。也可从发布页手动下载新 DMG，退出后替换应用。每次分发的兼容性与验收范围均以本次 Mac 同一 DMG 的双架构报告和 SHA-256 为准。
 
 ## 启动、继续任务与取消
 

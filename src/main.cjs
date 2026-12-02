@@ -58,6 +58,8 @@ let win,
   wallpapers;
 const pending = new Map();
 let closing = false;
+let applicationLifecycle = null;
+const resourcesPath = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..', 'resources');
 let importReserved = false;
 const log = (...args) => {
   console.log(...args);
@@ -112,9 +114,7 @@ function bootWorker() {
         dataDir,
         token,
         deferBackground: true,
-        resourcesPath: app.isPackaged
-          ? process.resourcesPath
-          : path.join(__dirname, '..', 'resources'),
+        resourcesPath,
         localIndexPath:
           process.env.ACG_TEST === '1' && process.env.ACG_LOCAL_INDEX_PATH
             ? path.resolve(process.env.ACG_LOCAL_INDEX_PATH)
@@ -242,7 +242,7 @@ function emitApplicationAction(action) {
   else send();
 }
 function handlers() {
-  registerApplicationHandlers({ call, getWindow: () => win });
+  applicationLifecycle = registerApplicationHandlers({ call, getWindow: () => win, resourcesPath });
   if (process.platform === 'darwin')
     Menu.setApplicationMenu(
       Menu.buildFromTemplate(macMenuTemplate({ name: APP_NAME, emit: emitApplicationAction }))
@@ -606,15 +606,21 @@ if (!app.requestSingleInstanceLock() && !process.env.ACG_TEST) {
     event.preventDefault();
     if (closing) return;
     closing = true;
-    const deadline = setTimeout(() => {
-      quitReady = true;
-      worker?.terminate();
-      app.quit();
-    }, 10000);
-    (worker ? call('shutdown') : Promise.resolve())
-      .catch((e) => log('Shutdown:', e.message))
+    (async () => {
+      // Resource cancellation owns filesystem cleanup and reader recovery. Drain
+      // it first; the worker shutdown deadline must not interrupt that cleanup.
+      await applicationLifecycle?.prepareToQuit();
+      const deadline = setTimeout(() => {
+        quitReady = true;
+        worker?.terminate();
+        app.quit();
+      }, 10000);
+      try { if (worker) await call('shutdown'); }
+      catch (e) { log('Shutdown:', e.message); }
+      finally { clearTimeout(deadline); }
+    })()
+      .catch((e) => log('Shutdown preparation:', e.message))
       .finally(() => {
-        clearTimeout(deadline);
         quitReady = true;
         worker?.terminate();
         app.quit();

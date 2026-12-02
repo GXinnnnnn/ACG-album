@@ -6,8 +6,8 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { FULL, digest } = require('./mac-support.cjs');
 const API = 'repos/GXinnnnnn/ACG-album/releases';
-const RELEASE_ID = 465838140;
-const ASSET_ID = 820863341;
+const RELEASE_ID = 466116554;
+const ASSET_ID = 821673673;
 let stage = 'environment';
 function ghToFile(endpoint, filename, accept) {
   const fd = fs.openSync(filename, 'wx', 0o600);
@@ -32,7 +32,7 @@ async function main() {
   if (!process.env.GH_TOKEN) throw new Error('Scoped GitHub token required for draft release read');
   const parent = process.env.RUNNER_TEMP;
   if (!parent || !path.isAbsolute(parent)) throw new Error('Absolute RUNNER_TEMP required');
-  const directory = path.join(parent, 'acg-full-input-1.2.4');
+  const directory = path.join(parent, 'acg-full-input-' + FULL.version);
   await fsp.mkdir(directory); // Exclusive fresh directory, no reuse/overwrite.
   stage = 'release-metadata';
   const releaseFile = path.join(directory, 'release.json');
@@ -41,7 +41,7 @@ async function main() {
   if (release.id !== RELEASE_ID || release.draft !== true || release.tag_name !== 'v' + FULL.version ||
       release.url !== 'https://api.github.com/' + API + '/' + RELEASE_ID || !Array.isArray(release.assets))
     throw new Error('Draft Full release metadata mismatch');
-  // GitHub draft browser routes may use an untagged token even when tag_name is v1.2.4.
+  // GitHub draft browser routes may use an untagged token even when tag_name is the requested version.
   // Derive metadata expectations from this already identity-checked release; never fetch this URL.
   const htmlPrefix = 'https://github.com/GXinnnnnn/ACG-album/releases/tag/';
   if (typeof release.html_url !== 'string' || !release.html_url.startsWith(htmlPrefix))

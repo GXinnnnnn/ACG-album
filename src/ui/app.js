@@ -3094,9 +3094,11 @@ async function settingsModal(tab = 'appearance') {
     }
     async function render() {
       if (tab === 'application') {
-        content.innerHTML = `<div class="application-summary"><img src="../assets/app.png" alt=""><div><h3>ACG-album</h3><p id="settings-app-version">正在读取版本…</p></div></div><div class="setting-row"><div><strong>关于 ACG-album</strong><p>认识作者，查看开源致谢与项目信息。</p></div><button id="settings-about" class="subtle-button">${svg('info')}关于</button></div><div class="setting-row"><div><strong>应用更新</strong><p>检查新版本并管理更新来源。</p></div><button id="settings-updates" class="subtle-button">${svg('refresh')}检查更新</button></div><div class="setting-row"><div><strong>退出应用</strong><p>结束 ACG-album 的运行。</p></div><button id="settings-quit" class="text-button danger">退出应用</button></div><p class="field-help">资料库使用 SQLite 保存；原始文件保留在导入目录。</p>`;
+        content.innerHTML = `<div class="application-summary"><img src="../assets/app.png" alt=""><div><h3>ACG-album</h3><p id="settings-app-version">正在读取版本…</p></div></div><div class="setting-row"><div><strong>关于 ACG-album</strong><p>认识作者，查看开源致谢与项目信息。</p></div><button id="settings-about" class="subtle-button">${svg('info')}关于</button></div><div class="setting-row"><div><strong>应用更新</strong><p>手动检查新版本，按当前环境完成更新。</p></div><button id="settings-updates" class="subtle-button">${svg('refresh')}检查更新</button></div><div class="setting-row"><div><strong>补全离线资源包</strong><p>按需下载并校验离线资源，放入当前应用的 resources 目录。</p></div><button id="settings-offline-resources" class="subtle-button">${svg('download')}补全离线资源包</button></div><div class="setting-row"><div><strong>退出应用</strong><p>结束 ACG-album 的运行。</p></div><button id="settings-quit" class="text-button danger">退出应用</button></div><p class="field-help">资料库使用 SQLite 保存；原始文件保留在导入目录。</p>`;
         $('#settings-about').onclick = () => attempt(() => window.showAbout());
         $('#settings-updates').onclick = () => attempt(() => window.showUpdates());
+        $('#settings-offline-resources').onclick = () =>
+          attempt(() => window.showOfflineResources());
         $('#settings-quit').onclick = () => attempt(() => api('quit'));
         try {
           const info = await api('appInfo');

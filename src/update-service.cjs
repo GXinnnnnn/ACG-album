@@ -148,16 +148,26 @@ function createUpdater({
   notify = () => {},
   platform = process.platform,
   arch = process.arch,
-  launch = launchInstaller,
-  preflight = preflightInstallation,
+  launch,
+  preflight,
   tempDirectory = os.tmpdir(),
   timeouts = {},
   testMode = process.env.ACG_TEST === '1'
 }) {
   let offer = null;
   let releasePending = Promise.resolve();
-  const resourcesDirectory = () =>
-    path.join(path.dirname(app.getPath?.('exe') || process.execPath), 'resources');
+  const installerAdapter =
+    platform === 'darwin'
+      ? require('./update-mac-install.cjs')
+      : { installationPlan, launchInstaller, preflightInstallation };
+  const launchSelected = launch || installerAdapter.launchInstaller;
+  const preflightSelected = preflight || installerAdapter.preflightInstallation;
+  const resourcesDirectory = () => {
+    const executableDirectory = path.dirname(app.getPath?.('exe') || process.execPath);
+    return platform === 'darwin'
+      ? path.resolve(executableDirectory, '..', 'Resources')
+      : path.join(executableDirectory, 'resources');
+  };
   const timeoutError = (message) => Object.assign(new Error(message), { code: 'UPDATE_TIMEOUT' });
   const waitTime = (key, fallback) => timeouts[key] ?? fallback;
   let controller = null;
@@ -170,21 +180,31 @@ function createUpdater({
     notify(snapshot());
     return snapshot();
   };
-  const supported = () =>
+  const supported = (edition) =>
     app.isPackaged === true &&
-    platform === 'win32' &&
-    arch === 'x64' &&
     !testMode &&
-    require('../package.json').build?.nsis?.deleteAppDataOnUninstall !== true;
+    ((platform === 'win32' &&
+      arch === 'x64' &&
+      require('../package.json').build?.nsis?.deleteAppDataOnUninstall !== true) ||
+      (platform === 'darwin' && ['arm64', 'x64'].includes(arch) && edition === 'full'));
+  const downloadSupported = () =>
+    (platform === 'win32' && arch === 'x64') ||
+    (platform === 'darwin' && supported(currentEdition(app, { platform })));
   async function info() {
     const library = await getLibrary();
     const executable = app.getPath?.('exe') || process.execPath;
+    const edition = currentEdition(app, { platform });
+    const canInstall = supported(edition);
     return {
-      currentEdition: currentEdition(app, { platform }),
+      currentEdition: edition,
       platform,
-      canDownload: platform === 'win32' && arch === 'x64',
-      canInstall: supported(),
-      installationDirectory: path.dirname(executable),
+      canDownload:
+        (platform === 'win32' && arch === 'x64') || (platform === 'darwin' && canInstall),
+      canInstall,
+      installationDirectory:
+        platform === 'darwin'
+          ? path.resolve(path.dirname(executable), '..', '..')
+          : path.dirname(executable),
       dataDirectory: library.dataDir || '',
       userDataDirectory: app.getPath?.('userData') || ''
     };
@@ -209,7 +229,7 @@ function createUpdater({
         runtime: null,
         runtimeReason:
           platform === 'darwin'
-            ? '请从发布页下载 Mac 完整包并手动替换应用，资料目录会保留。'
+            ? 'Mac 使用 Full 通用完整包，校验后替换应用并保留原资料目录。'
             : '此 Release 未提供运行时更新清单，使用完整安装包。'
       };
       if (candidate && ['available', 'current'].includes(result.status)) {
@@ -262,13 +282,14 @@ function createUpdater({
     return releasePending;
   }
   async function download({ edition, mode = 'auto' } = {}) {
-    if (platform !== 'win32' || arch !== 'x64')
-      throw new Error('此平台请从发布页下载对应完整包并手动安装。');
+    if (!downloadSupported()) throw new Error('此平台请从发布页下载对应完整包并手动安装。');
     if (controller || installing) throw new Error('更新操作正在进行，请稍候。');
     await releasePending;
     if (!EDITIONS.includes(edition))
       throw new Error('无法确认当前版型，请先明确选择版本或前往发布页。');
     if (!['auto', 'full', 'runtime'].includes(mode)) throw new Error('更新模式无效。');
+    if (platform === 'darwin' && (edition !== 'full' || mode === 'runtime'))
+      throw new Error('Mac 仅支持当前 Full 版的通用完整包更新。');
     if (!offer || offer.status !== 'available') throw new Error('请先重新检查可用更新。');
     const library = await getLibrary();
     const repository = library.settings?.githubRepository || 'GXinnnnnn/ACG-album';
@@ -315,7 +336,11 @@ function createUpdater({
         const response = await fetchAsset(fetch, asset.checksumUrl, checksumSignal);
         expected = checksumFor(await readLimited(response, 65536), asset.name);
       }
-      directory = await fs.mkdtemp(path.join(tempDirectory, 'ACG-album-update-'));
+      const downloadTemp =
+        platform === 'darwin'
+          ? await fs.realpath(await installerAdapter.canonicalizePath(tempDirectory, fs))
+          : tempDirectory;
+      directory = await fs.mkdtemp(path.join(downloadTemp, 'ACG-album-update-'));
       const partial = path.join(directory, 'installer.part');
       const headerTimer = setTimeout(
         () => abort.abort(timeoutError('连接下载服务超时，请重试。')),
@@ -383,7 +408,11 @@ function createUpdater({
       signal.throwIfAborted();
       const installer = path.join(
         directory,
-        selected.mode === 'runtime' ? 'runtime.zip' : 'installer.exe'
+        selected.mode === 'runtime'
+          ? 'runtime.zip'
+          : platform === 'darwin'
+            ? 'installer.dmg'
+            : 'installer.exe'
       );
       await fs.rename(partial, installer);
       signal.throwIfAborted();
@@ -421,8 +450,7 @@ function createUpdater({
     return snapshot();
   }
   async function install({ confirm, repository, version, edition, mode } = {}) {
-    if (platform !== 'win32' || arch !== 'x64')
-      throw new Error('此平台请从发布页下载对应完整包并手动安装。');
+    if (!downloadSupported()) throw new Error('此平台请从发布页下载对应完整包并手动安装。');
     if (confirm !== true || controller || installing || !downloaded || state.phase !== 'ready')
       throw new Error('请先完成下载校验，再点击安装。');
     const selected = downloaded;
@@ -454,23 +482,42 @@ function createUpdater({
       edition !== selected.edition
     )
       throw new Error('更新来源或版本已改变，请重新检查下载。');
+    if (platform === 'darwin' && (selected.mode !== 'full' || selected.edition !== 'full'))
+      throw new Error('Mac 仅支持当前 Full 版的通用完整包更新。');
     const context = await info();
     if (!context.canInstall) throw new Error('此运行环境不支持应用内安装，请前往发布页。');
     installing = true;
     try {
-      for (const value of [
-        context.installationDirectory,
+      const protectedPaths = [
         context.dataDirectory,
         context.userDataDirectory,
-        selected.installer
-      ])
-        await noLinkedAncestors(value);
-      await assertExternalPaths(context.installationDirectory, [
-        context.dataDirectory,
-        context.userDataDirectory,
-        selected.installer,
         ...(library.roots || []).map((root) => root.path)
-      ]);
+      ];
+      if (platform === 'darwin') {
+        const canonicalDirectory = await installerAdapter.canonicalizePath(
+          context.installationDirectory,
+          fs
+        );
+        const canonicalProtected = await Promise.all(
+          protectedPaths.map((value) =>
+            installerAdapter.canonicalizePath(value, fs, { allowMissing: true })
+          )
+        );
+        const canonicalInstaller = await installerAdapter.canonicalizePath(selected.installer, fs);
+        await assertExternalPaths(canonicalDirectory, [...canonicalProtected, canonicalInstaller]);
+      } else {
+        for (const value of [
+          context.installationDirectory,
+          context.dataDirectory,
+          context.userDataDirectory,
+          selected.installer
+        ])
+          await noLinkedAncestors(value);
+        await assertExternalPaths(context.installationDirectory, [
+          ...protectedPaths,
+          selected.installer
+        ]);
+      }
       if ((await hashFile(selected.installer)) !== selected.sha256)
         throw new Error('安装包已改变，请重新下载。');
       if (
@@ -478,19 +525,30 @@ function createUpdater({
         !sameIdentity(await bundledIndexIdentity(resourcesDirectory()), selected.indexIdentity)
       )
         throw new Error('随包离线索引已改变，请重新检查更新。');
-      const { sha256: ownershipSha256 } = await assertRuntimeOwnership(
-        context.installationDirectory
-      );
-      const fontOverlay = await prepareFontOverlay(
-        app.getAppPath?.() || path.join(resourcesDirectory(), 'app.asar'),
-        path.dirname(selected.installer)
-      );
-      const plan = installationPlan({
+      let platformOptions;
+      if (platform === 'darwin') {
+        platformOptions = {
+          protectedPaths,
+          temporaryDirectory: await fs.realpath(
+            await installerAdapter.canonicalizePath(tempDirectory, fs)
+          )
+        };
+      } else {
+        const { sha256: ownershipSha256 } = await assertRuntimeOwnership(
+          context.installationDirectory
+        );
+        const fontOverlay = await prepareFontOverlay(
+          app.getAppPath?.() || path.join(resourcesDirectory(), 'app.asar'),
+          path.dirname(selected.installer)
+        );
+        platformOptions = { ownershipSha256, fontOverlay };
+      }
+      const plan = installerAdapter.installationPlan({
         mode: selected.mode,
         runtimeManifest: selected.manifest,
         indexIdentity: selected.indexIdentity,
-        fontOverlay,
-        ownershipSha256,
+        ...platformOptions,
+        repository: selected.repository,
         executable: app.getPath('exe'),
         dataDirectory: context.dataDirectory,
         userData: context.userDataDirectory,
@@ -503,8 +561,8 @@ function createUpdater({
         packaged: app.isPackaged,
         testMode
       });
-      await preflight(plan);
-      await launch(plan);
+      await preflightSelected(plan);
+      await launchSelected(plan);
       publish({ phase: 'installing' });
       app.quit();
       return snapshot();

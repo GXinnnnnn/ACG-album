@@ -8,16 +8,16 @@ const { spawnSync } = require('node:child_process');
 const { createRequire } = require('node:module');
 const { DMG_SIZE } = require('./mac-bundle-inventory.cjs');
 
-// Intentionally absent until lead supplies the verified 1.2.4 Full identity.
+// Historical lock retained until lead supplies the verified 1.2.5 Full identity.
 // No historical installer size/hash is permitted as a fallback.
 const FULL = Object.freeze(require('./mac-full-input-lock.json'));
-if (FULL.version !== '1.2.4' || FULL.installer !== 'ACG-album-Setup-1.2.4-Full.exe' ||
+if (FULL.version !== '1.2.5' || FULL.installer !== 'ACG-album-Setup-1.2.5-Full.exe' ||
     !Number.isSafeInteger(FULL.installerBytes) || FULL.installerBytes <= 0 ||
     !Number.isSafeInteger(FULL.bytes) || FULL.bytes <= 0 ||
     !/^[a-f0-9]{64}$/.test(FULL.installerSha256 || '') ||
     !/^[a-f0-9]{64}$/.test(FULL.sha256 || '') ||
-    FULL.installerUrl !== 'https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.4/ACG-album-Setup-1.2.4-Full.exe')
-  throw new Error('Verified 1.2.4 Full lock required before building');
+    FULL.installerUrl !== 'https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-Setup-1.2.5-Full.exe')
+  throw new Error('Verified 1.2.5 Full lock required before building');
 const runtimePackages = Object.freeze({
   exifr: '7.1.3',
   sharp: '0.34.5',

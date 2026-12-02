@@ -214,365 +214,393 @@
     }
   };
 
-  function normalizeRepository(value) {
-    let repository = String(value || '').trim();
-    if (!repository) return '';
-    if (/^(?:https?:\/\/)?(?:www\.)?github\.com\//i.test(repository)) {
-      const url = new URL(/^https?:\/\//i.test(repository) ? repository : `https://${repository}`);
-      if (
-        !/^https?:$/.test(url.protocol) ||
-        !/^(?:www\.)?github\.com$/i.test(url.hostname) ||
-        url.username ||
-        url.password ||
-        url.port
-      )
-        throw new Error('请输入 GitHub 仓库网址，或「所有者/仓库名」。');
-      const parts = url.pathname.split('/').filter(Boolean);
-      if (parts.length < 2) throw new Error('仓库地址需要包含所有者与仓库名。');
-      repository = parts.slice(0, 2).join('/');
-    }
-    repository = repository.replace(/\/+$/, '').replace(/\.git$/i, '');
-    const parts = repository.split('/');
-    if (
-      parts.length !== 2 ||
-      !/^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(parts[0]) ||
-      !/^[a-z\d._-]{1,100}$/i.test(parts[1]) ||
-      /^\.{1,2}$/.test(parts[1])
-    ) {
-      throw new Error(
-        '请填写有效的「所有者/仓库名」，例如 GXinnnnnn/仓库名；也可粘贴 GitHub 仓库网址。'
-      );
-    }
-    return repository;
+  const transferPhases = ['downloading', 'verifying', 'installing'];
+  const concreteMode = (mode) => ['runtime', 'full'].includes(mode);
+
+  function setStatus(host, text) {
+    // Only announce phase changes, never every received-byte event.
+    if (host.textContent !== text) host.textContent = text;
   }
 
-  function renderUpdateResult(result, version, repository) {
-    const current = result?.currentVersion || version || '未知';
-    const latest = result?.latestVersion;
-    const statuses = {
-      unconfigured: [
-        '暂时无法检查更新',
-        '默认使用官方仓库 GXinnnnnn/ACG-album。可直接打开发布页查看版本与安装包。'
-      ],
-      current: [
-        '当前已是最新版本',
-        `当前版本 ${current}${latest ? `，最新发布版本 ${latest}` : ''}。`
-      ],
-      available: [
-        '发现新版本',
-        `当前版本 ${current}${latest ? `，可用版本 ${latest}` : ''}。请选择安装包，下载校验后再决定安装。`
-      ],
-      unknown: [
-        '暂时无法判断更新',
-        `当前版本 ${current}${latest ? `，最新发布版本 ${latest}` : ''}。可前往 Releases 查看发布说明。`
-      ]
-    };
-    const [title, message] = statuses[result?.status] || statuses.unknown;
-    const directUrl = webUrl(result?.url);
-    const releasesUrl = `https://github.com/${repository || officialRepository}/releases`;
-    const actionUrl = directUrl || releasesUrl;
-    return `<div class="updates-result-card" data-update-status="${esc(statuses[result?.status] ? result.status : 'unknown')}"><strong>${esc(title)}</strong><p>${esc(message)}</p>${actionUrl ? externalLink(actionUrl, result?.status === 'available' ? '打开 Release / 下载' : '查看 Releases', 'subtle-button about-release-link') : ''}</div>`;
+  function renderProgress(host, state, label) {
+    if (!transferPhases.includes(state?.phase)) {
+      host.replaceChildren();
+      return;
+    }
+    if (!host.querySelector('progress'))
+      host.innerHTML = `<progress aria-label="${esc(label)}"></progress><p class="field-help" data-transfer-size></p>`;
+    const progress = host.querySelector('progress');
+    const total = Number(state.total);
+    const received = Math.max(0, Number(state.received) || 0);
+    if (state.phase === 'downloading' && Number.isFinite(total) && total > 0) {
+      progress.max = total;
+      progress.value = Math.min(received, total);
+    } else {
+      progress.removeAttribute('value');
+    }
+    host.querySelector('[data-transfer-size]').textContent =
+      state.phase === 'downloading'
+        ? `${(received / 1024 ** 2).toFixed(1)} MB${Number.isFinite(total) && total > 0 ? ` / ${(total / 1024 ** 2).toFixed(1)} MB` : ''}`
+        : '';
   }
 
+  let updatePanelSerial = 0;
   window.showUpdates = async function showUpdates() {
-    const manualUpdates = window.album?.platform === 'darwin';
     const context = mount(
       '检查更新',
-      `<div class="album-updates" data-album-info><div class="updates-intro"><span class="updates-symbol">${svg('refresh')}</span><div><h3>让小相册，慢慢变得更好</h3><p data-update-version>正在读取当前版本…</p></div></div><p class="updates-description">${manualUpdates ? '打开面板时自动同步 GitHub 最新正式 Release。macOS 提供 Full 完整包；请前往发布页下载 DMG，退出相册后替换应用，个人资料保留在原资料目录。' : '打开面板时自动同步 GitHub 最新正式 Release 与实际安装包。默认跟随当前 Standard / Lite / Full 版本；原随包索引兼容时优先下载较小的运行时更新。下载并通过 SHA-256 校验后，由你点击安装。'}</p><form data-update-form><label for="album-update-repository">GitHub 更新仓库</label><input id="album-update-repository" class="field-input" type="text" placeholder="GXinnnnnn/ACG-album" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="album-update-help album-update-error" disabled><p id="album-update-help" class="field-help">填写「所有者/仓库名」或 GitHub 仓库网址；留空则使用官方仓库 GXinnnnnn/ACG-album。有效的自定义仓库会保留。</p><p id="album-update-error" class="inline-error updates-error" role="alert"></p><div class="updates-form-actions"><a class="about-inline-link" href="https://github.com/GXinnnnnn/ACG-album" data-about-external="https://github.com/GXinnnnnn/ACG-album">官方 GitHub 仓库${svg('external')}</a><button class="primary" type="submit" data-update-check disabled>${svg('refresh')}保存并检查更新</button></div></form><div class="updates-result" data-update-result role="status" aria-live="polite" aria-atomic="true"><p class="about-note">正在读取更新配置…</p></div><div data-update-assets></div><div data-update-transfer role="status" aria-live="polite"></div><p class="updates-footnote">${manualUpdates ? 'macOS 使用发布页上的 Full DMG 手动更新；保留 Token、已索引根目录、个人资料与设置。' : '安装前检查程序与资料路径，退出后更新当前目录并重新打开；保留 Token、已索引根目录、个人资料与设置。运行时更新原样保留兼容的随包索引，失败恢复旧程序；切换版本或索引不兼容时使用完整安装包。'}${externalLink(`https://github.com/${officialRepository}/releases`, '前往官方发布页', 'about-inline-link')}<span data-update-release></span></p></div>`,
-      640
+      `<div class="album-updates" data-album-info><p data-update-status role="status" aria-live="polite" aria-atomic="true">正在检查更新…</p><div data-update-detail></div><div data-update-progress></div><div class="updates-form-actions" data-update-actions></div></div>`,
+      560
     );
-    const input = context.find('#album-update-repository');
-    const button = context.find('[data-update-check]');
-    const resultHost = context.find('[data-update-result]');
-    const errorHost = context.find('#album-update-error');
-    let version = '';
+    const serial = ++updatePanelSerial;
+    const isCurrent = () => context.alive() && serial === updatePanelSerial;
+    const statusHost = context.find('[data-update-status]');
+    const detailHost = context.find('[data-update-detail]');
+    const progressHost = context.find('[data-update-progress]');
+    const actionsHost = context.find('[data-update-actions]');
+    let latest = null;
+    let info = {};
+    let repository = officialRepository;
     let checking = false;
-    let ready = false;
-    let updateInfo = { currentEdition: null, canInstall: false };
-    let latestResult = null;
-    let transfer = { phase: 'idle' };
-    const assetsHost = context.find('[data-update-assets]');
-    const transferHost = context.find('[data-update-transfer]');
-    const editionLabel = (value) =>
-      ({ standard: 'Standard', lite: 'Lite', full: 'Full' })[value] || '未知版型';
-    const sizeLabel = (bytes) => `${(Number(bytes || 0) / 1024 ** 2).toFixed(1)} MB`;
-    const busy = () => ['downloading', 'verifying', 'installing'].includes(transfer.phase);
-    let preferredMode = '';
-    function renderAssets() {
-      if (!latestResult || !['available', 'current'].includes(latestResult.status)) {
-        assetsHost.replaceChildren();
-        return;
-      }
-      const assets = Array.isArray(latestResult.assets) ? latestResult.assets : [];
-      if (manualUpdates || updateInfo.canDownload === false) {
-        const full = assets.find((asset) => asset.edition === 'full');
-        assetsHost.innerHTML = `<div class="updates-result-card"><strong>macOS · Full 完整包</strong><p>${full ? `Full DMG · ${sizeLabel(full.size)}。` : '请在发布页查看 macOS Full DMG。'}退出相册后替换应用，保留原资料目录。</p>${externalLink(latestResult.url || `https://github.com/${latestResult.repository || officialRepository}/releases`, '前往发布页下载 Full DMG', 'subtle-button about-release-link')}</div>`;
-        return;
-      }
-      const selected = assetsHost.querySelector('select')?.value || updateInfo.currentEdition;
-      const choices = ['standard', 'lite', 'full']
-        .map((edition) => {
-          const asset = assets.find((row) => row.edition === edition);
-          const runtime =
-            latestResult.runtime?.edition === edition && latestResult.runtime?.verifiable;
-          return `<option value="${edition}" ${edition === selected ? 'selected' : ''} ${!asset?.verifiable && !runtime ? 'disabled' : ''}>${editionLabel(edition)} · ${asset ? `${sizeLabel(asset.size)}${asset.verifiable ? '' : ' · 未提供校验'}` : runtime ? '运行时更新可用' : '未发布'}</option>`;
-        })
-        .join('');
-      const custom = latestResult.repository.toLowerCase() !== officialRepository.toLowerCase();
-      assetsHost.innerHTML = `<div class="updates-result-card"><label for="album-update-edition">更新版本 · 当前 ${esc(editionLabel(updateInfo.currentEdition))}</label><select id="album-update-edition" class="field-input" ${busy() ? 'disabled' : ''}>${choices}</select><label for="album-update-mode">更新方式</label><select id="album-update-mode" class="field-input" ${busy() ? 'disabled' : ''}><option value="runtime">运行时更新 · 保留原随包索引</option><option value="full">完整安装包 · 可切换版本</option></select><p class="field-help" data-update-mode-help></p><p class="field-help">${custom ? `自定义来源 ${esc(latestResult.repository)}：请自行确认发布者可信；校验仅验证文件与该仓库记录一致。` : 'Standard 不含离线检索库；Lite / Full 含对应离线检索库。'}${!updateInfo.canInstall ? ' 当前开发、测试或非 Windows 环境仅支持下载与查看发布页。' : ''}</p><button type="button" class="primary" data-update-download>下载更新</button></div>`;
-      const select = assetsHost.querySelector('select');
-      // Never silently switch editions when the current edition is unavailable.
-      if (
-        !assets.some((asset) => asset.edition === selected && asset.verifiable) &&
-        !(latestResult.runtime?.edition === selected && latestResult.runtime?.verifiable)
-      )
-        select.selectedIndex = -1;
-      const mode = assetsHost.querySelector('#album-update-mode');
-      const download = assetsHost.querySelector('[data-update-download]');
-      function updateMode() {
-        const runtime =
-          latestResult.runtime?.edition === select.value && latestResult.runtime?.verifiable
-            ? latestResult.runtime
-            : null;
-        const full = assets.find((row) => row.edition === select.value && row.verifiable);
-        mode.querySelector('option[value="runtime"]').disabled = !runtime;
-        mode.querySelector('option[value="full"]').disabled = !full;
-        mode.value = preferredMode === 'full' && full ? 'full' : runtime ? 'runtime' : 'full';
-        const asset = mode.value === 'runtime' ? runtime : full;
-        assetsHost.querySelector('[data-update-mode-help]').textContent =
-          mode.value === 'runtime'
-            ? `运行时更新 ${sizeLabel(runtime.size)}。${latestResult.runtimeReason || '原随包索引身份匹配，原样保留。'}`
-            : `${full ? `完整安装包 ${sizeLabel(full.size)}。` : '此版本没有可校验的完整安装包。'}${runtime ? '你已选择完整安装包，将替换随包索引。' : latestResult.runtimeReason || '运行时更新不可用，使用完整安装包。'}`;
-        download.textContent =
-          latestResult.status !== 'available'
-            ? '当前版本无需更新'
-            : `下载${mode.value === 'runtime' ? '运行时更新' : '完整安装包'}${asset ? ` · ${sizeLabel(asset.size)}` : ''}`;
-        download.disabled =
-          busy() || latestResult.status !== 'available' || !select.value || !asset;
-      }
-      select.onchange = updateMode;
-      mode.onchange = () => {
-        preferredMode = mode.value;
-        updateMode();
-      };
-      updateMode();
+    let transferring = false;
+    let attempt = null;
+    let observed = null;
+    const releaseLink = () =>
+      externalLink(
+        latest?.url || `https://github.com/${repository}/releases`,
+        '前往发布页手动更新'
+      );
+    function detail(message = '') {
+      const edition = { standard: 'Standard', lite: 'Lite', full: 'Full' }[info.currentEdition];
+      detailHost.innerHTML = `${latest?.status === 'available' ? `<p>${esc(edition || '未知版型')} · ${esc(latest.latestVersion || '')}</p>` : ''}${message ? `<p class="inline-error">${esc(message)}</p>` : ''}${releaseLink()}`;
+    }
+    function retryButton() {
+      actionsHost.innerHTML =
+        '<button type="button" class="subtle-button" data-update-retry>重新下载更新</button>';
     }
     function renderTransfer(state) {
-      if (manualUpdates || updateInfo.canDownload === false) {
-        transfer = { phase: 'idle' };
-        transferHost.replaceChildren();
-        renderAssets();
-        return;
-      }
-      transfer = state || { phase: 'idle' };
-      const phase = transfer.phase;
-      if (phase === 'idle') {
-        transferHost.replaceChildren();
-        return;
-      }
-      const active = ['downloading', 'verifying'].includes(phase);
       const labels = {
-        downloading: '正在下载',
-        verifying: '正在校验 SHA-256',
-        ready: '下载完成，SHA-256 校验通过',
-        cancelled: '你已取消下载，可重新下载',
-        error:
-          transfer.errorKind === 'timeout'
-            ? '下载超时，可重试'
-            : transfer.errorKind === 'network'
-              ? '网络连接中断，可重试'
-              : '下载或校验未完成，可重试',
-        installing: '正在退出相册并安装更新…'
+        downloading: '正在下载更新…',
+        verifying: '正在校验更新…',
+        ready: '更新校验通过，准备安装…',
+        installing: '正在退出相册并安装更新，完成后重新打开…',
+        cancelled: '已取消更新，可重新下载。',
+        error: '更新未完成，请重试。'
       };
-      const sameRelease =
-        latestResult?.repository === transfer.repository &&
-        latestResult?.latestVersion === transfer.version;
-      transferHost.innerHTML = `<div class="updates-result-card"><strong>${esc(labels[phase] || phase)}</strong><p>${transfer.mode === 'runtime' ? '运行时更新' : '完整安装包'} · ${esc(editionLabel(transfer.edition))} ${esc(transfer.version || '')}${active ? ` · ${sizeLabel(transfer.received)} / ${sizeLabel(transfer.total)}` : ''}</p>${active ? `<progress max="${Number(transfer.total) || 1}" value="${Number(transfer.received) || 0}" aria-label="安装包下载进度"></progress><button type="button" class="subtle-button" data-update-cancel>取消下载</button>` : ''}${phase === 'ready' ? `<p class="field-help" style="overflow-wrap:anywhere">安装目标：${esc(updateInfo.installationDirectory || '')}<br>保留资料：${esc(updateInfo.dataDirectory || '')}<br>保留配置：${esc(updateInfo.userDataDirectory || '')}</p><p>${transfer.mode === 'runtime' ? '点击后先预检以上目录，通过后退出并更新完整运行程序；原随包索引保持原路径与内容，失败恢复旧程序。' : '点击后先预检以上目录，通过后退出并运行完整安装包更新，再以当前资料重新打开；随包离线索引单独备份与替换。'}${transfer.repository?.toLowerCase() !== officialRepository.toLowerCase() ? '此安装包来自自定义仓库，请确认你信任其发布者。' : ''}</p><button type="button" class="primary" data-update-install ${!updateInfo.canInstall || !sameRelease || transfer.errorKind === 'ownership' ? 'disabled' : ''}>退出并安装 ${esc(editionLabel(transfer.edition))} ${esc(transfer.version)}</button>` : ''}${transfer.error ? `<p class="inline-error">${esc(transfer.error)}</p>${externalLink(transfer.releaseUrl || latestResult?.url || `https://github.com/${officialRepository}/releases`, '前往发布页手动更新')}` : ''}${['error', 'cancelled'].includes(phase) ? `<button type="button" class="subtle-button" data-update-retry ${!sameRelease ? 'disabled' : ''}>重试下载</button>${externalLink(transfer.releaseUrl || latestResult?.url, '前往发布页手动下载')}` : ''}</div>`;
-      input.disabled = button.disabled = checking || busy();
-      renderAssets();
+      setStatus(statusHost, labels[state.phase] || '更新状态已变化。');
+      renderProgress(progressHost, state, '更新下载进度');
+      detail(state.error || '');
+      const active = ['downloading', 'verifying'].includes(state.phase);
+      const nextActions = active
+        ? '<button type="button" class="subtle-button" data-update-cancel>取消下载</button>'
+        : '';
+      // Retain the focused cancel button while byte events arrive.
+      if (actionsHost.innerHTML !== nextActions) actionsHost.innerHTML = nextActions;
+      if (['cancelled', 'error'].includes(state.phase)) retryButton();
+    }
+    const matches = (state, token) =>
+      state &&
+      token &&
+      state.repository === token.repository &&
+      state.version === token.version &&
+      state.edition === token.edition;
+    function receive(state) {
+      const token = attempt || observed;
+      if (!isCurrent() || !token || token.blocked || !matches(state, token)) return;
+      if (concreteMode(state.mode)) token.mode = state.mode;
+      token.state = state;
+      if (
+        state.phase === 'cancelled' ||
+        state.phase === 'error' ||
+        state.error ||
+        state.errorKind
+      ) {
+        token.blocked = true;
+        renderTransfer({ ...state, phase: state.phase === 'cancelled' ? 'cancelled' : 'error' });
+        return;
+      }
+      // A ready event may arrive before the download IPC releases its exclusive lock.
+      // Only the awaited download completion below may authorize installation.
+      if (!token.installStarted) renderTransfer(state);
+      if (!attempt && state.phase === 'ready') {
+        token.blocked = true;
+        setStatus(statusHost, '先前更新已下载校验完成，请重新下载以继续更新。');
+        retryButton();
+      }
     }
     const stopUpdates = window.album.onEvent((event) => {
-      if (context.alive() && event?.type === 'update') renderTransfer(event.data);
+      if (event?.type === 'update') receive(event.data);
     });
-    context.signal.addEventListener('abort', () => stopUpdates?.(), { once: true });
-    assetsHost.addEventListener(
-      'click',
-      async (event) => {
-        if (
-          manualUpdates ||
-          updateInfo.canDownload === false ||
-          !event.target.closest('[data-update-download]') ||
-          busy()
-        )
-          return;
-        const edition = assetsHost.querySelector('select')?.value;
-        if (!edition) return;
-        errorHost.textContent = '';
-        try {
-          await api('downloadUpdate', {
-            edition,
-            mode: assetsHost.querySelector('#album-update-mode')?.value || 'auto'
-          });
-        } catch (error) {
-          if (context.alive()) errorHost.textContent = errorText(error);
-        }
-      },
-      { signal: context.signal }
-    );
-    transferHost.addEventListener(
-      'click',
-      async (event) => {
-        if (manualUpdates || updateInfo.canDownload === false) return;
-        if (
-          event.target.closest('[data-update-retry]') &&
-          ['error', 'cancelled'].includes(transfer.phase)
-        ) {
-          if (transferHost.querySelector('[data-update-retry]').disabled) return;
-          errorHost.textContent = '';
-          try {
-            await api('downloadUpdate', {
-              edition: transfer.edition,
-              mode: transfer.mode || 'full'
-            });
-          } catch (error) {
-            if (context.alive()) errorHost.textContent = errorText(error);
-          }
-          return;
-        }
-        if (event.target.closest('[data-update-cancel]')) {
-          try {
-            await api('cancelUpdate');
-          } catch (error) {
-            if (context.alive()) errorHost.textContent = errorText(error);
-          }
-        }
-        if (!event.target.closest('[data-update-install]') || transfer.phase !== 'ready') return;
-        const installButton = transferHost.querySelector('[data-update-install]');
-        if (installButton.disabled) return;
-        installButton.disabled = true;
-        try {
-          await api('installUpdate', {
-            confirm: true,
-            repository: transfer.repository,
-            version: transfer.version,
-            edition: transfer.edition,
-            mode: transfer.mode || 'full'
-          });
-        } catch (error) {
-          if (context.alive()) {
-            errorHost.textContent = errorText(error);
-            renderTransfer(transfer);
-          }
-        }
-      },
-      { signal: context.signal }
-    );
-    function updateReleaseLink(repository) {
-      context.find('[data-update-release]').innerHTML =
-        repository && repository !== officialRepository
-          ? ` · ${externalLink(`https://github.com/${repository}/releases`, '前往自定义仓库发布页')}`
-          : '';
-    }
-    input.addEventListener(
-      'input',
+    context.signal.addEventListener(
+      'abort',
       () => {
-        errorHost.textContent = '';
-        input.removeAttribute('aria-invalid');
-        resultHost.replaceChildren();
-        latestResult = null;
-        assetsHost.replaceChildren();
-        renderTransfer(transfer);
+        if (attempt) attempt.blocked = true;
+        if (typeof stopUpdates === 'function') stopUpdates();
       },
-      { signal: context.signal }
+      { once: true }
     );
-    async function check(event) {
-      event.preventDefault();
-      if (checking || !ready || !context.alive()) return;
-      let repository;
+
+    async function download() {
+      if (!isCurrent() || transferring || latest?.status !== 'available') return;
+      transferring = true;
+      observed = null;
+      const token = (attempt = {
+        repository: latest.repository,
+        version: latest.latestVersion,
+        edition: info.currentEdition,
+        mode: null,
+        state: null,
+        blocked: false,
+        installStarted: false
+      });
+      renderTransfer({ phase: 'downloading' });
       try {
-        repository = normalizeRepository(input.value) || officialRepository;
+        const result = await api('downloadUpdate', { edition: token.edition, mode: 'auto' });
+        if (!isCurrent() || attempt !== token || token.blocked) return;
+        if (result) receive(result);
+        if (token.blocked) return;
+        const state = result || token.state;
+        const mode = concreteMode(state?.mode) ? state.mode : token.mode;
+        if (!matches(state, token) || state.phase !== 'ready' || !concreteMode(mode)) {
+          token.blocked = true;
+          renderTransfer({ phase: 'error', error: '下载状态与本次更新不匹配，请重新检查更新。' });
+          return;
+        }
+        if (!info.canInstall) {
+          token.blocked = true;
+          renderProgress(progressHost, { phase: 'ready' }, '更新下载进度');
+          setStatus(statusHost, '下载校验完成；当前环境不支持自动安装，请前往发布页手动更新。');
+          actionsHost.replaceChildren();
+          detail();
+          return;
+        }
+        // Set before IPC so duplicate ready events and install refusal cannot retry it.
+        token.installStarted = true;
+        renderTransfer({ phase: 'installing' });
+        const installed = await api('installUpdate', {
+          confirm: true,
+          repository: token.repository,
+          version: token.version,
+          edition: token.edition,
+          mode
+        });
+        if (!isCurrent() || attempt !== token) return;
+        if (installed?.error || installed?.phase === 'error')
+          throw new Error(installed.error || '安装未完成，请重新下载后重试。');
       } catch (error) {
-        errorHost.textContent = errorText(error);
-        input.setAttribute('aria-invalid', 'true');
-        input.focus();
-        return;
+        if (!isCurrent() || attempt !== token || token.blocked) return;
+        token.blocked = true;
+        renderTransfer({ phase: 'error', error: errorText(error) });
+      } finally {
+        transferring = false;
       }
+    }
+
+    async function check() {
+      if (!isCurrent() || checking || transferring) return;
       checking = true;
-      latestResult = null;
-      assetsHost.replaceChildren();
-      renderTransfer(transfer);
-      input.value = repository;
-      updateReleaseLink(repository);
-      input.disabled = button.disabled = true;
-      input.removeAttribute('aria-invalid');
-      errorHost.textContent = '';
-      button.textContent = '正在检查…';
-      context.find('[data-update-form]').setAttribute('aria-busy', 'true');
-      resultHost.textContent = '正在保存仓库设置并检查最新 Release…';
+      latest = null;
+      attempt = null;
+      observed = null;
+      setStatus(statusHost, '正在检查更新…');
+      detailHost.replaceChildren();
+      actionsHost.replaceChildren();
+      progressHost.replaceChildren();
       try {
-        if (!event.auto) await saveSetting('githubRepository', repository);
-        if (!context.alive()) return;
-        const result = await api('checkUpdate');
-        if (!context.alive()) return;
-        latestResult = result;
-        resultHost.innerHTML = renderUpdateResult(result, version, repository);
-        renderAssets();
-        renderTransfer(transfer);
+        const [application, installation, result] = await Promise.all([
+          api('appInfo'),
+          api('updateInfo'),
+          api('checkUpdate')
+        ]);
+        if (!isCurrent()) return;
+        info = installation || {};
+        latest = result;
+        repository = latest?.repository || application?.repository || officialRepository;
+        if (latest?.status === 'current') {
+          setStatus(statusHost, '当前已是最新版本');
+          return;
+        }
+        if (latest?.status !== 'available') {
+          setStatus(statusHost, '暂时无法判断更新，请前往发布页查看。');
+          detail();
+          actionsHost.innerHTML =
+            '<button type="button" class="subtle-button" data-update-check>重新检查</button>';
+          return;
+        }
+        const edition = info.currentEdition;
+        const verified =
+          ['standard', 'lite', 'full'].includes(edition) &&
+          (latest.assets?.some((asset) => asset.edition === edition && asset.verifiable) ||
+            (latest.runtime?.edition === edition && latest.runtime.verifiable));
+        if (info.canDownload !== true || !verified) {
+          setStatus(statusHost, '发现新版本，请前往发布页手动更新。');
+          detail(
+            info.canDownload !== true
+              ? '当前平台不支持应用内自动安装。'
+              : '当前版型没有可校验的更新包。'
+          );
+          return;
+        }
+        // A transfer may finish while the release check is pending. Read its current
+        // state afterwards so a stale downloading snapshot cannot hide completion.
+        const state = await api('updateStatus');
+        if (!isCurrent()) return;
+        if (state?.phase && state.phase !== 'idle') {
+          // Existing terminal states also belong to another operation; show them
+          // without downloading again or inheriting permission to install.
+          observed = { ...state, blocked: false, installStarted: false };
+          receive(state);
+          if (state.phase === 'installing') observed.installStarted = true;
+          return;
+        }
+        await download();
       } catch (error) {
-        if (!context.alive()) return;
-        resultHost.innerHTML = `<div class="updates-result-card" data-update-status="error"><strong>检查更新未完成</strong><p>GitHub API 暂时不可用或请求未成功。可重试，或直接前往发布页查看版本与安装包。</p>${externalLink(`https://github.com/${repository}/releases`, '前往发布页', 'subtle-button about-release-link')}</div>`;
-        errorHost.textContent = `检查未完成：${errorText(error)}`;
+        if (!isCurrent()) return;
+        setStatus(statusHost, '检查更新未完成，请重试。');
+        detail(errorText(error));
+        actionsHost.innerHTML =
+          '<button type="button" class="subtle-button" data-update-check>重新检查</button>';
       } finally {
         checking = false;
-        if (context.alive()) {
-          input.disabled = button.disabled = busy();
-          button.innerHTML = svg('refresh') + '保存并检查更新';
-          context.find('[data-update-form]').removeAttribute('aria-busy');
-        }
       }
     }
-    context
-      .find('[data-update-form]')
-      .addEventListener('submit', check, { signal: context.signal });
-    try {
-      const [info, installation, status] = await Promise.all([
-        api('appInfo'),
-        api('updateInfo'),
-        api('updateStatus')
-      ]);
-      if (!context.alive()) return;
-      updateInfo = installation || updateInfo;
-      transfer = status || transfer;
-      version = String(info?.version || '');
-      context.find('[data-update-version]').textContent = `当前版本 ${version || '未知'}`;
-      input.value = normalizeRepository(info?.repository) || officialRepository;
-      updateReleaseLink(input.value);
-      context.find('[data-update-version]').textContent =
-        `当前版本 ${version || '未知'} · ${editionLabel(updateInfo.currentEdition)}`;
-      resultHost.innerHTML = '<p class="about-note">正在同步最新 Release 与安装包…</p>';
-      renderTransfer(transfer);
-    } catch (error) {
-      if (!context.alive()) return;
-      context.find('[data-update-version]').textContent = '当前版本暂不可用';
-      input.value = officialRepository;
-      context.find('[data-update-version]').textContent = '暂时无法读取当前版本';
-      errorHost.textContent = `无法读取应用信息：${errorText(error)}`;
-      resultHost.innerHTML = `<p class="about-note">已使用官方仓库 ${esc(officialRepository)}。仍可检查更新或前往官方发布页。</p>`;
-    } finally {
-      if (context.alive()) {
-        ready = true;
-        input.disabled = button.disabled = busy();
-        await check({ preventDefault() {}, auto: true });
-        if (!context.alive()) return;
-        // Do not steal focus if the user has already moved elsewhere in the dialog.
+    actionsHost.addEventListener(
+      'click',
+      async (event) => {
+        if (!isCurrent()) return;
+        if (event.target.closest('[data-update-check]')) return check();
+        if (event.target.closest('[data-update-retry]')) return download();
+        const token = attempt || observed;
         if (
-          [
-            context.dialog,
-            context.dialog.querySelector('.info-dialog-close, #modal-close')
-          ].includes(document.activeElement)
+          !event.target.closest('[data-update-cancel]') ||
+          !token ||
+          token.blocked ||
+          token.installStarted
         )
-          input.focus({ preventScroll: true });
-      }
+          return;
+        token.blocked = true; // Cancel intent revokes permission even before IPC completes.
+        renderTransfer({ phase: 'cancelled' });
+        actionsHost.replaceChildren();
+        try {
+          await api('cancelUpdate');
+        } catch (error) {
+          if (isCurrent())
+            renderTransfer({
+              phase: 'error',
+              error: `取消未完成，已停止自动安装。${errorText(error)}`
+            });
+        } finally {
+          if (isCurrent()) retryButton();
+        }
+      },
+      { signal: context.signal }
+    );
+    await check();
+  };
+
+  window.showOfflineResources = async function showOfflineResources() {
+    const context = mount(
+      '补全离线资源包',
+      `<div class="album-updates" data-album-info><p data-resource-status role="status" aria-live="polite" aria-atomic="true">正在读取离线资源状态…</p><div data-resource-detail></div><div data-resource-progress></div><div class="updates-form-actions" data-resource-actions></div></div>`,
+      560
+    );
+    const statusHost = context.find('[data-resource-status]');
+    const detailHost = context.find('[data-resource-detail]');
+    const progressHost = context.find('[data-resource-progress]');
+    const actionsHost = context.find('[data-resource-actions]');
+    let destination = '';
+    let state = { phase: 'idle' };
+    let downloading = false;
+    let cancelling = false;
+    let receivedEvent = false;
+    function render(next) {
+      if (!context.alive()) return;
+      state = next || { phase: 'idle' };
+      const labels = {
+        idle: '按需下载离线资源包，校验后放入当前应用的 resources 目录。',
+        downloading: '正在下载离线资源包…',
+        verifying: '正在校验离线资源包…',
+        installing: '正在补全离线资源包…',
+        complete: '离线资源包补全完成。',
+        cancelled: '已取消下载，可重新补全。',
+        error: '离线资源包补全未完成，请重试。'
+      };
+      setStatus(statusHost, labels[state.phase] || labels.idle);
+      detailHost.innerHTML = `${destination ? `<p class="field-help" style="overflow-wrap:anywhere">资源目录：${esc(destination)}</p>` : ''}${state.error || state.message ? `<p class="${state.error ? 'inline-error' : 'field-help'}">${esc(state.error || state.message)}</p>` : ''}`;
+      renderProgress(progressHost, state, '离线资源包下载进度');
+      let actions = '';
+      if (['idle', 'cancelled', 'error'].includes(state.phase) && !downloading)
+        actions =
+          '<button type="button" class="primary" data-resource-download>补全离线资源包</button>';
+      if (['downloading', 'verifying'].includes(state.phase) && !cancelling)
+        actions =
+          '<button type="button" class="subtle-button" data-resource-cancel>取消下载</button>';
+      if (actionsHost.innerHTML !== actions) actionsHost.innerHTML = actions;
+    }
+    const stopResources = window.album.onEvent((event) => {
+      if (event?.type !== 'offline-resource') return;
+      receivedEvent = true;
+      render(event.data);
+    });
+    context.signal.addEventListener(
+      'abort',
+      () => {
+        if (typeof stopResources === 'function') stopResources();
+      },
+      { once: true }
+    );
+    actionsHost.addEventListener(
+      'click',
+      async (event) => {
+        if (!context.alive()) return;
+        if (
+          event.target.closest('[data-resource-cancel]') &&
+          ['downloading', 'verifying'].includes(state.phase) &&
+          !cancelling
+        ) {
+          cancelling = true;
+          render(state);
+          try {
+            const cancelled = await api('offlineResourceCancel');
+            if (cancelled) render(cancelled);
+          } catch (error) {
+            render({ phase: 'error', error: errorText(error) });
+          } finally {
+            cancelling = false;
+            render(state);
+          }
+          return;
+        }
+        if (
+          !event.target.closest('[data-resource-download]') ||
+          downloading ||
+          !['idle', 'cancelled', 'error'].includes(state.phase)
+        )
+          return;
+        downloading = true;
+        render({ phase: 'downloading' });
+        try {
+          const result = await api('offlineResourceDownload');
+          if (result) {
+            if (result.destination) destination = result.destination;
+            render(result.state || result);
+          }
+        } catch (error) {
+          render({ phase: 'error', error: errorText(error) });
+        } finally {
+          downloading = false;
+          render(state);
+        }
+      },
+      { signal: context.signal }
+    );
+    try {
+      const info = await api('offlineResourceInfo');
+      if (!context.alive()) return;
+      destination = info?.destination || '';
+      render(receivedEvent ? state : info?.available ? { phase: 'complete' } : info?.state);
+      if (info?.available && !receivedEvent) setStatus(statusHost, '离线资源包已完整，无需下载。');
+    } catch (error) {
+      if (!receivedEvent) render({ phase: 'error', error: errorText(error) });
     }
   };
 

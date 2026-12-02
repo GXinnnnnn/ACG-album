@@ -3,6 +3,8 @@
 const { app, ipcMain, Menu, net, shell } = require('electron');
 const { createUpdater } = require('./update-service.cjs');
 const { releaseAssets, readLimited } = require('./update-release.cjs');
+const { publishedReleaseMetadata } = require('./update-metadata.cjs');
+const { createOfflineResources } = require('./offline-resources.cjs');
 const {
   validRepository,
   OFFICIAL_REPOSITORY,
@@ -97,6 +99,7 @@ function publicReleaseHead(url) {
 function registerApplicationHandlers({
   call,
   getWindow,
+  resourcesPath = process.resourcesPath,
   systemFonts = require('./fonts.cjs').systemFonts
 }) {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
@@ -118,11 +121,38 @@ function registerApplicationHandlers({
         win.webContents.send('library:event', { type: 'update', data });
     }
   });
+  let resourceService = null, resourceTask = null, resourceBusy = false, quitting = false;
+  const offline = () => resourceService ||= createOfflineResources({
+    resourcesPath,
+    fetch: (...args) => net.fetch(...args),
+    notify: (data) => {
+      const win = getWindow();
+      if (win && !win.isDestroyed())
+        win.webContents.send('library:event', { type: 'offline-resource', data });
+    },
+    beforeActivate: () => call('closeLocalIndex'),
+    afterActivate: () => call('reloadLocalIndex')
+  });
+  const requireNoResourceTransfer = () => {
+    if (quitting) throw new Error('应用正在退出，请重新打开后再更新。');
+    if (resourceBusy) throw new Error('离线资源正在补全，请完成或取消后再更新应用。');
+  };
+  ipcMain.handle('library:offlineResourceInfo', () => offline().info());
+  ipcMain.handle('library:offlineResourceDownload', async () => {
+    if (quitting || resourceBusy || ['downloading', 'verifying', 'ready', 'installing'].includes(updater.snapshot().phase))
+      throw new Error('已有更新或资源任务正在进行，或应用正在退出，请稍后重试。');
+    resourceBusy = true;
+    try {
+      resourceTask = offline().download();
+      return await resourceTask;
+    } finally { resourceBusy = false; resourceTask = null; }
+  });
+  ipcMain.handle('library:offlineResourceCancel', () => offline().cancel());
   ipcMain.handle('library:updateInfo', () => updater.info());
   ipcMain.handle('library:updateStatus', () => updater.snapshot());
-  ipcMain.handle('library:downloadUpdate', (_event, args) => updater.download(args));
+  ipcMain.handle('library:downloadUpdate', (_event, args) => { requireNoResourceTransfer(); return updater.download(args); });
   ipcMain.handle('library:cancelUpdate', () => updater.cancel());
-  ipcMain.handle('library:installUpdate', (_event, args) => updater.install(args));
+  ipcMain.handle('library:installUpdate', (_event, args) => { requireNoResourceTransfer(); return updater.install(args); });
   ipcMain.handle('library:systemFonts', (_event, args = {}) => {
     if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length)
       throw new Error('读取本机字体不接受参数。');
@@ -197,11 +227,16 @@ function registerApplicationHandlers({
           throw new Error();
         const tag = decodeURIComponent(url.pathname.slice(prefix.length));
         if (!releaseVersion(tag)) throw new Error();
-        response = {
-          ok: true,
-          status: 200,
-          json: async () => ({ tag_name: tag, html_url: url.href })
-        };
+        let metadata = { tag_name: tag, html_url: url.href };
+        try {
+          metadata = await publishedReleaseMetadata(
+            (...args) => net.fetch(...args), repo, tag, AbortSignal.timeout(10000)
+          );
+        } catch {
+          // Older releases may not provide this small manifest. Version checks
+          // still work, but unverifiable assets must never enable installation.
+        }
+        response = { ok: true, status: 200, json: async () => metadata };
       } catch {
         throw new Error('GitHub 请求频率受限，请稍后再试。');
       }
@@ -303,6 +338,15 @@ function registerApplicationHandlers({
       })
     );
   });
+  return {
+    async prepareToQuit() {
+      quitting = true;
+      resourceService?.cancel();
+      // Let cancellation remove this invocation's staging/lock and finish any
+      // reader barrier before main shuts the catalogue worker down.
+      await resourceTask?.catch(() => {});
+    }
+  };
 }
 
 module.exports = { registerApplicationHandlers, openExternal, releaseVersion };

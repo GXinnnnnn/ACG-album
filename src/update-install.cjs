@@ -420,7 +420,11 @@ function Confirm-AlbumBundledIndexTree($index) {
   if (Test-Path -LiteralPath $index) {
     Assert-AlbumPlainTree $index
     foreach ($item in @(Get-ChildItem -LiteralPath $index -Force)) {
-      if ($item.PSIsContainer -or $item.Name -cnotin @('manifest.json', 'subjects.sqlite')) { throw ('Unknown offline-index path; use the release page: ' + $item.FullName) }
+      if ($item.PSIsContainer -or $item.Name -cnotin @('manifest.json', 'subjects.sqlite', 'SOURCE.md', 'subjects.sqlite-wal', 'subjects.sqlite-shm')) { throw ('Unknown offline-index path; use the release page: ' + $item.FullName) }
+      if ($item.Name -ceq 'SOURCE.md' -and $item.Length -gt 65536) { throw 'Offline-index source notice exceeds its size budget.' }
+      # The catalogue is read-only. Never discard uncheckpointed writes as part of an update.
+      if ($item.Name -ceq 'subjects.sqlite-wal' -and $item.Length -ne 0) { throw 'Offline-index WAL contains pending writes. Close all catalogue readers and use the release page.' }
+      if ($item.Name -ceq 'subjects.sqlite-shm' -and $item.Length -notin @(0, 32768)) { throw 'Offline-index shared memory has an unexpected size.' }
     }
   }
 }

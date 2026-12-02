@@ -175,6 +175,10 @@ for (const [oldEdition, edition, failure] of [
         await fs.mkdir(index);
         await fs.writeFile(path.join(index, 'subjects.sqlite'), oldEdition);
         await fs.writeFile(path.join(index, 'manifest.json'), '{}');
+        // Real Full payloads include attribution; read-only SQLite may leave these empty sidecars.
+        await fs.writeFile(path.join(index, 'SOURCE.md'), 'Bangumi / Archive attribution fixture');
+        await fs.writeFile(path.join(index, 'subjects.sqlite-wal'), '');
+        await fs.writeFile(path.join(index, 'subjects.sqlite-shm'), Buffer.alloc(32768));
       }
       await fs.writeFile(
         path.join(directory, OWNERSHIP_PATH),

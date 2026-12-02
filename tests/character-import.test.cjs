@@ -247,6 +247,27 @@ const options = (extra = {}) => ({
 });
 const scan = (c, f, extra = {}) => c.call('scan', { path: f.source, ...options(extra) });
 
+test('character automatic recall and manual binding use the reloaded offline reader without restarting', async (t) => {
+  const f = await fixture(t, [
+      { id: 7, name: '明日香' },
+      { id: 9, name: '綾波レイ' }
+    ]),
+    c = await client(t, f);
+  await c.call('closeLocalIndex');
+  assert.equal((await c.call('reloadLocalIndex')).available, true);
+  await scan(c, f);
+  await c.idle();
+  assert.equal((await c.call('get', { id: f.id })).character_id, 7);
+  await c.call('closeLocalIndex');
+  await c.call('reloadLocalIndex');
+  const bound = await c.call('bind', {
+    id: f.id, kind: 'character', url: 'https://bgm.tv/character/9'
+  });
+  assert.equal(bound.character_id, 9);
+  assert.equal(bound.metadata.name, '綾波レイ');
+  assert.equal(c.requests.length, 0);
+});
+
 test('local-first role import uses natural first image, independent local metadata and persistent rescan policy', async (t) => {
   const f = await fixture(t, [{ id: 7, name: '惣流・アスカ', aliases: ['明日香'] }]),
     c = await client(t, f);
