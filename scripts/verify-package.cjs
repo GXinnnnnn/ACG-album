@@ -41,6 +41,10 @@ async function walk(dir) {
   for (const { file } of await walk(path.join(root, 'src'))) {
     const relative = path.relative(root, file).replaceAll('\\', '/');
     if (relative.startsWith('src/demo/')) continue;
+    if (/^src\/assets\/wallpapers\/builtin-bilibili-(?:01|02|03|04|06)\.webp$/.test(relative)) {
+      assert.equal(entries.includes(relative), false, 'retired built-in wallpaper must not ship: ' + relative);
+      continue; // Original source assets stay archived; only the Light/Dark defaults ship.
+    }
     if (relative.startsWith('src/vendor/libheif/')) {
       const target = path.join(
         installed,

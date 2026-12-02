@@ -134,6 +134,7 @@ async function inspectApp(appPath) {
     !entries.some((name) => /\.sqlite(?:$|-)/i.test(name)),
     'Full database must be outside ASAR'
   );
+  const wallpapers = require('./mac-wallpaper-contract.cjs').verifyWallpaperPayload(asar, archive, entries);
   const fonts = entries.filter((name) => /\.(?:ttf|otf|woff2?|ttc|otc|eot)$/i.test(name));
   assert.deepEqual(fonts, [licensedFont.path]);
   for (const [name, expected] of [
@@ -270,6 +271,7 @@ async function inspectApp(appPath) {
     resources,
     macho,
     fonts,
+    wallpapers,
     nativeSources,
     heicCodec: { version: codec.version, sources: codec.sources.length },
     minimumSystemVersion,

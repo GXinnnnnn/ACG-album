@@ -14,10 +14,10 @@ import zipfile
 # Temporary transport via the existing, independently verified public source asset.
 # Replacement of that canonical asset must fail this pin, never refresh it implicitly.
 OUTER = {
-    "assetId": 800096039,
+    "assetId": 816215672,
     "url": "https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-1.2.3-full-software-source.zip",
-    "bytes": 294317700,
-    "sha256": "5606b23e02c57050e1eb1cccc93efb18af932b460b74c2cf00e0e4b95f2bc1b6",
+    "bytes": 297907863,
+    "sha256": "bf41ffe2302c90a4e1473113452232bc975b16591a4ffd5fe83bf777d5d591b9",
 }
 ENTRY = "ACG-album-1.2.3-source/third-party/ACG-album-1.2.3-native-sources.zip"
 HOSTS = {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}

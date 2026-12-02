@@ -302,7 +302,7 @@ test('gallery keeps three columns, upload first, thumbnail cards and management 
   await f.settle();
   const grid = f.find('.wallpaper-grid');
   assert.equal(grid.children[0].id, 'wallpaper-import');
-  assert.equal(grid.children.length, 9);
+  assert.equal(grid.children.length, 4);
   assert.equal(f.find('#wallpaper-import').disabled, false);
   assert.equal(
     f.find('[data-wallpaper-preview]').src.startsWith('acg-image://wallpaper-thumb/'),
@@ -313,7 +313,7 @@ test('gallery keeps three columns, upload first, thumbnail cards and management 
   assert.match(css, /\.wallpaper-card:focus-within \.wallpaper-card-actions/);
   assert.equal(f.find('#wallpaperBlurAmount').min, '0');
   assert.equal(f.find('#wallpaperBlurAmount').max, '40');
-  assert.equal(f.find('#wallpaperBlurAmount').value, '14');
+  assert.equal(f.find('#wallpaperBlurAmount').value, '6');
   assert.ok(f.observers.some((observer) => observer.target === grid));
 });
 
@@ -516,5 +516,5 @@ test('actual background uses per-theme per-image crop and numeric blur amount', 
   assert.equal(f.find('.wallpaper-shade').style.backdropFilter, 'blur(23px)');
   f.click('[data-wallpaper-reset="wallpaperBlurAmount"]');
   await f.settle();
-  assert.equal(f.find('.wallpaper-shade').style.backdropFilter, 'blur(14px)');
+  assert.equal(f.find('.wallpaper-shade').style.backdropFilter, 'blur(6px)');
 });

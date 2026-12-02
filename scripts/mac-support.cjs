@@ -8,15 +8,16 @@ const { spawnSync } = require('node:child_process');
 const { createRequire } = require('node:module');
 const { DMG_SIZE } = require('./mac-bundle-inventory.cjs');
 
-const FULL = Object.freeze({
-  version: '1.2.3',
-  installer: 'ACG-album-Setup-1.2.3-Full.exe',
-  installerUrl: 'https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Full.exe',
-  installerBytes: 736805583,
-  installerSha256: 'b552498e8b1c44bef141e7c2d83c9fcfa8785f07055736d908723821fc91261f',
-  bytes: 4734013440,
-  sha256: 'd4aea4e16c0b2aacf00c2947c66fb8d78428a4a9103f257f4f458e67c77787ff'
-});
+// Intentionally absent until lead supplies the verified 1.2.4 Full identity.
+// No historical installer size/hash is permitted as a fallback.
+const FULL = Object.freeze(require('./mac-full-input-lock.json'));
+if (FULL.version !== '1.2.4' || FULL.installer !== 'ACG-album-Setup-1.2.4-Full.exe' ||
+    !Number.isSafeInteger(FULL.installerBytes) || FULL.installerBytes <= 0 ||
+    !Number.isSafeInteger(FULL.bytes) || FULL.bytes <= 0 ||
+    !/^[a-f0-9]{64}$/.test(FULL.installerSha256 || '') ||
+    !/^[a-f0-9]{64}$/.test(FULL.sha256 || '') ||
+    FULL.installerUrl !== 'https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.4/ACG-album-Setup-1.2.4-Full.exe')
+  throw new Error('Verified 1.2.4 Full lock required before building');
 const runtimePackages = Object.freeze({
   exifr: '7.1.3',
   sharp: '0.34.5',
@@ -132,6 +133,9 @@ function builderConfig({ root, stage, output, afterPack }) {
     directories: { app: stage, output, buildResources: path.join(output, 'build-resources') },
     files: [
       'src/**/*',
+      '!src/assets/wallpapers/builtin-bilibili-*.webp',
+      'src/assets/wallpapers/builtin-bilibili-05.webp',
+      'src/assets/wallpapers/builtin-bilibili-07.webp',
       '!src/demo/**/*',
       '!src/vendor/libheif/**/*',
       'package.json',

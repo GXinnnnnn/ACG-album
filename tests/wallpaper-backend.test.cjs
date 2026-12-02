@@ -54,10 +54,10 @@ test('strict wallpaper URLs reject escaping, traversal, credentials, query and e
     assert.equal(parseWallpaperUrl(url), null, url);
 });
 
-test('seven bundled images serve static WebP with intended light/dark IDs and safe response headers', async (t) => {
+test('two default bundled images serve static WebP with intended light/dark IDs and safe response headers', async (t) => {
   const f = await fixture(t);
   const list = await f.service.list();
-  assert.equal(list.length, 7);
+  assert.equal(list.length, 2);
   assert.equal(list.find((x) => x.theme === 'light').name, '壁纸05');
   assert.equal(list.find((x) => x.theme === 'light').sourceName, '壁纸 (1).jpg');
   assert.equal(list.find((x) => x.theme === 'dark').name, '壁纸07');
@@ -170,7 +170,7 @@ test('import rejects disguised SVG, invalid raster, oversized files, pixels and 
   png.writeUInt32BE(crc32(png.subarray(12, 29)), 29);
   await fs.writeFile(bomb, png);
   await assert.rejects(normalizeImageFile(bomb), { code: 'WALLPAPER_INVALID' });
-  assert.equal((await f.service.list()).length, 7);
+  assert.equal((await f.service.list()).length, 2);
 });
 
 test('animated input becomes one static frame and the custom file count is bounded', async (t) => {
@@ -210,7 +210,7 @@ test('managed listing ignores unrelated files and fails closed for redirected wa
   await fs.mkdir(directory);
   await fs.writeFile(path.join(directory, 'outside.jpg'), 'private unrelated file');
   await fs.mkdir(path.join(directory, 'custom-' + 'a'.repeat(64) + '.webp'));
-  assert.equal((await f.service.list()).length, 7);
+  assert.equal((await f.service.list()).length, 2);
   const g = await fixture(t);
   const outside = path.join(g.base, 'outside');
   await fs.mkdir(outside);

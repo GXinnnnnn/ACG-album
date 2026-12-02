@@ -17,7 +17,7 @@ test('wallpaper contract has safe opt-in defaults and identical classic-script e
     wallpaperPositionY: 50,
     wallpaperScale: 100,
     wallpaperMaskTransparency: 75,
-    wallpaperBlurAmount: 14,
+    wallpaperBlurAmount: 6,
     wallpaperGallery: {
       version: 1,
       light: { hidden: [], order: [], crops: {} },

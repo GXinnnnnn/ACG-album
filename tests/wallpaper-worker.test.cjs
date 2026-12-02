@@ -68,7 +68,7 @@ test(
     const saved = {
       wallpaperEnabled: true,
       wallpaperLight: 'custom-' + 'b'.repeat(64),
-      wallpaperDark: 'builtin-bilibili-01',
+      wallpaperDark: 'builtin-bilibili-05',
       wallpaperMask: false,
       wallpaperBlur: false,
       wallpaperPositionX: 0,
@@ -79,14 +79,14 @@ test(
       wallpaperGallery: {
         version: 1,
         light: {
-          hidden: ['builtin-bilibili-02'],
-          order: ['builtin-bilibili-03', 'builtin-bilibili-01'],
-          crops: { 'builtin-bilibili-01': { x: 12, y: 84, scale: 160 } }
+          hidden: ['builtin-bilibili-07'],
+          order: ['builtin-bilibili-07', 'builtin-bilibili-05'],
+          crops: { 'builtin-bilibili-05': { x: 12, y: 84, scale: 160 } }
         },
         dark: {
           hidden: [],
           order: [],
-          crops: { 'builtin-bilibili-01': { x: 88, y: 16, scale: 90 } }
+          crops: { 'builtin-bilibili-05': { x: 88, y: 16, scale: 90 } }
         }
       }
     };
@@ -122,7 +122,7 @@ test(
             ...saved.wallpaperGallery,
             light: {
               ...saved.wallpaperGallery.light,
-              hidden: ['builtin-bilibili-02', 'builtin-bilibili-02']
+              hidden: ['builtin-bilibili-07', 'builtin-bilibili-07']
             }
           }
         ],
@@ -132,7 +132,7 @@ test(
             ...saved.wallpaperGallery,
             dark: {
               ...saved.wallpaperGallery.dark,
-              crops: { 'builtin-bilibili-01': { x: 50, y: 50, scale: 301 } }
+              crops: { 'builtin-bilibili-05': { x: 50, y: 50, scale: 301 } }
             }
           }
         ],
@@ -155,12 +155,12 @@ test(
     try {
       const restored = (await c.call('init', { lightweight: true })).settings;
       for (const [key, value] of Object.entries(saved)) assert.deepEqual(restored[key], value, key);
-      assert.deepEqual(spec.cropFor(restored, 'light', 'builtin-bilibili-01'), {
+      assert.deepEqual(spec.cropFor(restored, 'light', 'builtin-bilibili-05'), {
         x: 12,
         y: 84,
         scale: 160
       });
-      assert.deepEqual(spec.cropFor(restored, 'dark', 'builtin-bilibili-01'), {
+      assert.deepEqual(spec.cropFor(restored, 'dark', 'builtin-bilibili-05'), {
         x: 88,
         y: 16,
         scale: 90
@@ -173,6 +173,40 @@ test(
     } finally {
       await c.close();
     }
+    // Seed bytes an old seven-wallpaper release really wrote, bypassing the new write validator.
+    const legacyGallery = structuredClone(saved.wallpaperGallery);
+    const customId = saved.wallpaperLight;
+    legacyGallery.light.order.unshift('builtin-bilibili-01', customId);
+    legacyGallery.light.hidden.push('builtin-bilibili-06');
+    legacyGallery.light.crops['builtin-bilibili-01'] = { x: 1, y: 2, scale: 150 };
+    legacyGallery.light.crops[customId] = { x: 19, y: 73, scale: 175 };
+    const legacyDb = new DatabaseSync(path.join(dataDir, 'library.sqlite'));
+    try {
+      const insert = legacyDb.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
+      insert.run('wallpaperGallery', JSON.stringify(legacyGallery));
+      insert.run('wallpaperLight', JSON.stringify('builtin-bilibili-01'));
+      insert.run('wallpaperBlurAmount', JSON.stringify(14));
+    } finally { legacyDb.close(); }
+    c = await client(dataDir);
+    let migratedGallery;
+    try {
+      const migrated = (await c.call('init', { lightweight: true })).settings;
+      assert.equal(migrated.wallpaperLight, spec.defaults.wallpaperLight);
+      assert.equal(migrated.wallpaperBlurAmount, 14, 'keep an existing explicit blur');
+      assert.equal(migrated.wallpaperEnabled, true);
+      assert.deepEqual(migrated.wallpaperGallery.light.order, [customId, 'builtin-bilibili-07', 'builtin-bilibili-05']);
+      assert.deepEqual(migrated.wallpaperGallery.light.hidden, ['builtin-bilibili-07']);
+      assert.deepEqual(migrated.wallpaperGallery.light.crops[customId], { x: 19, y: 73, scale: 175 });
+      assert.equal(Object.hasOwn(migrated.wallpaperGallery.light.crops, 'builtin-bilibili-01'), false);
+      migratedGallery = migrated.wallpaperGallery;
+      await c.call('settings', { key: 'wallpaperGallery', value: migratedGallery });
+    } finally { await c.close(); }
+    c = await client(dataDir);
+    try {
+      const again = (await c.call('init', { lightweight: true })).settings;
+      assert.deepEqual(again.wallpaperGallery, migratedGallery, 'migrated gallery persists through actual worker restart');
+      assert.equal(again.wallpaperBlurAmount, 14);
+    } finally { await c.close(); }
     const db = new DatabaseSync(path.join(dataDir, 'library.sqlite'));
     try {
       const insert = db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)');
@@ -193,8 +227,8 @@ test(
       assert.equal(restored.wallpaperDark, saved.wallpaperDark);
       assert.equal(restored.wallpaperPositionY, 100);
       assert.deepEqual(restored.wallpaperGallery, spec.defaults.wallpaperGallery);
-      assert.equal(restored.wallpaperBlurAmount, 14);
-      assert.deepEqual(spec.cropFor(restored, 'light', 'builtin-bilibili-01'), {
+      assert.equal(restored.wallpaperBlurAmount, 6);
+      assert.deepEqual(spec.cropFor(restored, 'light', 'builtin-bilibili-05'), {
         x: 0,
         y: 100,
         scale: 100

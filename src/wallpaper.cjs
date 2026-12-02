@@ -16,21 +16,9 @@ const LIMITS = Object.freeze({
 });
 const BUILTINS = Object.freeze(
   [
-    '104704968_p0.png',
-    '104834581_p0.jpg',
-    '43affc61fe1872e0c8e811bace226a2232708462.jpg',
-    'HTCNoW1boAA-ied.jpg',
-    '壁纸 (1).jpg',
-    '壁纸 (2).jpg',
-    '拜年祭2020壁纸 (1).jpg'
-  ].map((name, index) =>
-    Object.freeze({
-      id: spec.builtinIds[index],
-      name: '壁纸' + String(index + 1).padStart(2, '0'),
-      sourceName: name,
-      ...(index === 4 ? { theme: 'light' } : index === 6 ? { theme: 'dark' } : {})
-    })
-  )
+    { id: 'builtin-bilibili-05', name: '壁纸05', sourceName: '壁纸 (1).jpg', theme: 'light' },
+    { id: 'builtin-bilibili-07', name: '壁纸07', sourceName: '拜年祭2020壁纸 (1).jpg', theme: 'dark' }
+  ].map(Object.freeze)
 );
 const builtinById = new Map(BUILTINS.map((entry) => [entry.id, entry]));
 const customPattern = /^custom-[a-f0-9]{64}\.webp$/;
