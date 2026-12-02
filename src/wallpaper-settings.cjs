@@ -1,12 +1,9 @@
 'use strict';
 // Pure contract shared by the library worker and classic renderer scripts.
 (function (root) {
-  const builtinIds = Object.freeze(['builtin-bilibili-05', 'builtin-bilibili-07']);
-  // Accept the previous seven-image schema only while reading existing settings.
-  const legacyBuiltinIds = Array.from({ length: 7 }, (_, i) =>
-    'builtin-bilibili-' + String(i + 1).padStart(2, '0'));
-  const galleryLimit = 66; // Two bundled and at most 64 managed custom images.
-  const legacyGalleryLimit = 71;
+  const builtinIds = Object.freeze(Array.from({ length: 7 }, (_, i) =>
+    'builtin-bilibili-' + String(i + 1).padStart(2, '0')));
+  const galleryLimit = 71; // Seven bundled and at most 64 managed custom images.
   const ranges = Object.freeze({
     wallpaperPositionX: Object.freeze({ min: 0, max: 100, default: 50 }),
     wallpaperPositionY: Object.freeze({ min: 0, max: 100, default: 50 }),
@@ -48,21 +45,18 @@
       )
     );
   }
-  function storedWallpaperId(value, legacy) {
-    return isWallpaperId(value) || (legacy && legacyBuiltinIds.includes(value));
-  }
-  function idArray(value, legacy) {
+  function idArray(value) {
     return (
       Array.isArray(value) &&
       Object.getPrototypeOf(value) === Array.prototype &&
-      value.length <= (legacy ? legacyGalleryLimit : galleryLimit) &&
+      value.length <= galleryLimit &&
       Reflect.ownKeys(value).length === value.length + 1 &&
       Array.from(
         { length: value.length },
         (_, index) =>
           Object.hasOwn(value, index) &&
           Object.hasOwn(Object.getOwnPropertyDescriptor(value, index), 'value') &&
-          storedWallpaperId(value[index], legacy)
+          isWallpaperId(value[index])
       ).every(Boolean) &&
       new Set(value).size === value.length
     );
@@ -75,21 +69,21 @@
       value <= range.max
     );
   }
-  function galleryValid(value, legacy = false) {
+  function galleryValid(value) {
     if (!record(value, ['version', 'light', 'dark']) || value.version !== 1) return false;
     return ['light', 'dark'].every((theme) => {
       const entry = value[theme];
       if (
         !record(entry, ['hidden', 'order', 'crops']) ||
-        !idArray(entry.hidden, legacy) ||
-        !idArray(entry.order, legacy)
+        !idArray(entry.hidden) ||
+        !idArray(entry.order)
       )
         return false;
       const crops = entry.crops;
       if (!crops || typeof crops !== 'object' || Array.isArray(crops)) return false;
       const ids = Reflect.ownKeys(crops);
-      if (ids.length > (legacy ? legacyGalleryLimit : galleryLimit) ||
-          !ids.every(id => storedWallpaperId(id, legacy)) || !record(crops, ids))
+      if (ids.length > galleryLimit ||
+          !ids.every(id => isWallpaperId(id)) || !record(crops, ids))
         return false;
       return ids.every((id) => {
         const crop = crops[id];
@@ -145,10 +139,7 @@
     return Object.fromEntries(
       Object.entries(defaults).map(([key, fallback]) => {
         const value = Object.hasOwn(source, key) ? source[key] : undefined;
-        let accepted = valid(key, value);
-        if (!accepted && key === 'wallpaperGallery') {
-          try { accepted = galleryValid(value, true); } catch { /* Invalid stored data uses defaults. */ }
-        }
+        const accepted = valid(key, value);
         const normalized = accepted ? value : fallback;
         return [key, key === 'wallpaperGallery' ? cloneGallery(normalized) : normalized];
       })

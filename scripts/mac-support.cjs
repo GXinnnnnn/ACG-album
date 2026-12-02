@@ -133,9 +133,7 @@ function builderConfig({ root, stage, output, afterPack }) {
     directories: { app: stage, output, buildResources: path.join(output, 'build-resources') },
     files: [
       'src/**/*',
-      '!src/assets/wallpapers/builtin-bilibili-*.webp',
-      'src/assets/wallpapers/builtin-bilibili-05.webp',
-      'src/assets/wallpapers/builtin-bilibili-07.webp',
+      'src/assets/wallpapers/builtin-bilibili-*.webp',
       '!src/demo/**/*',
       '!src/vendor/libheif/**/*',
       'package.json',

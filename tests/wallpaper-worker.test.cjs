@@ -173,7 +173,7 @@ test(
     } finally {
       await c.close();
     }
-    // Seed bytes an old seven-wallpaper release really wrote, bypassing the new write validator.
+    // Seed bytes an old seven-wallpaper release really wrote, including selections and crops for all restored builtins.
     const legacyGallery = structuredClone(saved.wallpaperGallery);
     const customId = saved.wallpaperLight;
     legacyGallery.light.order.unshift('builtin-bilibili-01', customId);
@@ -191,13 +191,13 @@ test(
     let migratedGallery;
     try {
       const migrated = (await c.call('init', { lightweight: true })).settings;
-      assert.equal(migrated.wallpaperLight, spec.defaults.wallpaperLight);
+      assert.equal(migrated.wallpaperLight, 'builtin-bilibili-01');
       assert.equal(migrated.wallpaperBlurAmount, 14, 'keep an existing explicit blur');
       assert.equal(migrated.wallpaperEnabled, true);
-      assert.deepEqual(migrated.wallpaperGallery.light.order, [customId, 'builtin-bilibili-07', 'builtin-bilibili-05']);
-      assert.deepEqual(migrated.wallpaperGallery.light.hidden, ['builtin-bilibili-07']);
+      assert.deepEqual(migrated.wallpaperGallery.light.order, legacyGallery.light.order);
+      assert.deepEqual(migrated.wallpaperGallery.light.hidden, legacyGallery.light.hidden);
       assert.deepEqual(migrated.wallpaperGallery.light.crops[customId], { x: 19, y: 73, scale: 175 });
-      assert.equal(Object.hasOwn(migrated.wallpaperGallery.light.crops, 'builtin-bilibili-01'), false);
+      assert.deepEqual(migrated.wallpaperGallery, legacyGallery);
       migratedGallery = migrated.wallpaperGallery;
       await c.call('settings', { key: 'wallpaperGallery', value: migratedGallery });
     } finally { await c.close(); }

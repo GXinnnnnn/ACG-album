@@ -37,7 +37,7 @@ async function image(file, width = 900, height = 300, color = '#89abcd') {
 }
 
 test('gallery defaults are bounded, deeply frozen and cloned independently by normalization', () => {
-  assert.equal(spec.galleryLimit, 66);
+  assert.equal(spec.galleryLimit, 71);
   assert.equal(spec.defaults.wallpaperBlurAmount, 6);
   assert.deepEqual(gallery(), {
     version: 1,
@@ -162,18 +162,18 @@ test('gallery rejects invalid shapes, unknown fields, unsafe IDs, aliases and pr
   assert.equal({}.x, undefined);
 });
 
-test('gallery permits exactly 66 valid IDs per collection and enforces nested crop boundaries', () => {
+test('gallery permits exactly 71 valid IDs per collection and enforces nested crop boundaries', () => {
   const ids = spec.builtinIds.concat(
     Array.from({ length: 65 }, (_, i) => 'custom-' + i.toString(16).padStart(64, '0'))
   );
-  for (const count of [66, 67]) {
+  for (const count of [71, 72]) {
     for (const field of ['hidden', 'order', 'crops']) {
       const value = gallery();
       value.light[field] =
         field === 'crops'
           ? Object.fromEntries(ids.slice(0, count).map((id) => [id, { x: 0, y: 100, scale: 50 }]))
           : ids.slice(0, count);
-      assert.equal(spec.valid('wallpaperGallery', value), count === 66, field + ':' + count);
+      assert.equal(spec.valid('wallpaperGallery', value), count === 71, field + ':' + count);
     }
   }
   const value = gallery();
@@ -248,7 +248,7 @@ test('real sharp thumbnails fit inside 360x240, are metadata-free WebP, preserve
   const before = await fs.readFile(original);
   const imported = await service.importFile(original);
   const entries = await service.list();
-  assert.equal(entries.length, 3);
+  assert.equal(entries.length, 8);
   for (const entry of entries) {
     assert.equal(entry.thumbnailUrl, thumbnailUrl(entry.id));
     const response = await service.response({ url: entry.thumbnailUrl, method: 'GET' });
@@ -340,10 +340,9 @@ test('custom entries use stable creation order, retain source names and deduplic
   assert.deepEqual(await service.list(), originalList);
   assert.deepEqual(await createWallpaperService({ dataDir }).list(), originalList);
   assert.deepEqual(
-    originalList.slice(0, 2).map((entry) => entry.name),
-    ['壁纸05', '壁纸07']
+    originalList.filter((entry) => entry.builtin).map(({ id, name, sourceName }) => ({ id, name, sourceName })),
+    BUILTINS.map(({ id, name, sourceName }) => ({ id, name, sourceName }))
   );
-  assert.equal(originalList[0].sourceName, BUILTINS[0].sourceName);
   assert.equal(JSON.stringify(originalList).includes(base), false);
 });
 

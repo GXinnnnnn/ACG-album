@@ -302,7 +302,7 @@ test('gallery keeps three columns, upload first, thumbnail cards and management 
   await f.settle();
   const grid = f.find('.wallpaper-grid');
   assert.equal(grid.children[0].id, 'wallpaper-import');
-  assert.equal(grid.children.length, 4);
+  assert.equal(grid.children.length, 9);
   assert.equal(f.find('#wallpaper-import').disabled, false);
   assert.equal(
     f.find('[data-wallpaper-preview]').src.startsWith('acg-image://wallpaper-thumb/'),

@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 const { FULL, digest } = require('./mac-support.cjs');
 const API = 'repos/GXinnnnnn/ACG-album/releases';
 const RELEASE_ID = 465838140;
-const ASSET_ID = 820694163;
+const ASSET_ID = 820863341;
 let stage = 'environment';
 function ghToFile(endpoint, filename, accept) {
   const fd = fs.openSync(filename, 'wx', 0o600);
@@ -21,11 +21,11 @@ function ghToFile(endpoint, filename, accept) {
     fs.closeSync(fd);
   }
 }
-function validateAsset(asset) {
+function validateAsset(asset, expectedBrowserUrl) {
   if (asset.id !== ASSET_ID || asset.name !== FULL.installer || asset.state !== 'uploaded' ||
       asset.size !== FULL.installerBytes || asset.digest !== 'sha256:' + FULL.installerSha256 ||
       asset.url !== 'https://api.github.com/' + API + '/assets/' + ASSET_ID ||
-      asset.browser_download_url !== FULL.installerUrl)
+      asset.browser_download_url !== expectedBrowserUrl)
     throw new Error('Draft Full asset metadata mismatch');
 }
 async function main() {
@@ -41,13 +41,22 @@ async function main() {
   if (release.id !== RELEASE_ID || release.draft !== true || release.tag_name !== 'v' + FULL.version ||
       release.url !== 'https://api.github.com/' + API + '/' + RELEASE_ID || !Array.isArray(release.assets))
     throw new Error('Draft Full release metadata mismatch');
+  // GitHub draft browser routes may use an untagged token even when tag_name is v1.2.4.
+  // Derive metadata expectations from this already identity-checked release; never fetch this URL.
+  const htmlPrefix = 'https://github.com/GXinnnnnn/ACG-album/releases/tag/';
+  if (typeof release.html_url !== 'string' || !release.html_url.startsWith(htmlPrefix))
+    throw new Error('Draft Full release browser route mismatch');
+  const route = release.html_url.slice(htmlPrefix.length);
+  if (route !== 'v' + FULL.version && !(route.length === 29 && /^untagged-[0-9a-f]{20}$/.test(route)))
+    throw new Error('Draft Full release browser route mismatch');
+  const expectedBrowserUrl = 'https://github.com/GXinnnnnn/ACG-album/releases/download/' + route + '/' + FULL.installer;
   const matches = release.assets.filter(asset => asset.name === FULL.installer || asset.id === ASSET_ID);
   if (matches.length !== 1) throw new Error('Draft Full release asset association mismatch');
-  validateAsset(matches[0]);
+  validateAsset(matches[0], expectedBrowserUrl);
   stage = 'asset-metadata';
   const assetFile = path.join(directory, 'asset.json');
   ghToFile(API + '/assets/' + ASSET_ID, assetFile, 'application/vnd.github+json');
-  validateAsset(JSON.parse(await fsp.readFile(assetFile, 'utf8')));
+  validateAsset(JSON.parse(await fsp.readFile(assetFile, 'utf8')), expectedBrowserUrl);
   const filename = path.join(directory, FULL.installer);
   stage = 'asset-download';
   ghToFile(API + '/assets/' + ASSET_ID, filename, 'application/octet-stream');

@@ -16,7 +16,12 @@ const LIMITS = Object.freeze({
 });
 const BUILTINS = Object.freeze(
   [
+    { id: 'builtin-bilibili-01', name: '壁纸01', sourceName: '104704968_p0.png' },
+    { id: 'builtin-bilibili-02', name: '壁纸02', sourceName: '104834581_p0.jpg' },
+    { id: 'builtin-bilibili-03', name: '壁纸03', sourceName: '43affc61fe1872e0c8e811bace226a2232708462.jpg' },
+    { id: 'builtin-bilibili-04', name: '壁纸04', sourceName: 'HTCNoW1boAA-ied.jpg' },
     { id: 'builtin-bilibili-05', name: '壁纸05', sourceName: '壁纸 (1).jpg', theme: 'light' },
+    { id: 'builtin-bilibili-06', name: '壁纸06', sourceName: '壁纸 (2).jpg' },
     { id: 'builtin-bilibili-07', name: '壁纸07', sourceName: '拜年祭2020壁纸 (1).jpg', theme: 'dark' }
   ].map(Object.freeze)
 );

@@ -38,13 +38,17 @@ async function walk(dir) {
     sourceFiles: 0,
     licenseArtifacts: 0
   };
+  for (let index = 1; index <= 7; index++) {
+    const relative = 'src/assets/wallpapers/builtin-bilibili-' + String(index).padStart(2, '0') + '.webp';
+    assert.ok(entries.includes(relative), 'bundled wallpaper must ship: ' + relative);
+    const source = await fs.readFile(path.join(root, relative));
+    const packaged = extract(relative);
+    assert.equal(packaged.length, source.length, relative + ' bytes');
+    assert.equal(hash(packaged), hash(source), relative + ' SHA-256');
+  }
   for (const { file } of await walk(path.join(root, 'src'))) {
     const relative = path.relative(root, file).replaceAll('\\', '/');
     if (relative.startsWith('src/demo/')) continue;
-    if (/^src\/assets\/wallpapers\/builtin-bilibili-(?:01|02|03|04|06)\.webp$/.test(relative)) {
-      assert.equal(entries.includes(relative), false, 'retired built-in wallpaper must not ship: ' + relative);
-      continue; // Original source assets stay archived; only the Light/Dark defaults ship.
-    }
     if (relative.startsWith('src/vendor/libheif/')) {
       const target = path.join(
         installed,
