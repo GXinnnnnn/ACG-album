@@ -68,7 +68,10 @@ test('mac config passes the exact installed electron-builder schema and isolates
   assert.equal(config.asar, true);
   assert.equal(config.mac.mergeASARs, true);
   assert.equal(config.npmRebuild, false);
-  assert.equal(config.artifactName, 'ACG-album-Setup-1.2.3-Full-universal.${ext}');
+  assert.equal(
+    config.artifactName,
+    'ACG-album-Setup-' + require('../package.json').version + '-Full-universal.${ext}'
+  );
 });
 
 async function macBundleFixture(t) {
