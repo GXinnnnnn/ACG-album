@@ -10,17 +10,22 @@ ACG-album 是一款 Windows 本地相册，适合整理游戏 CG、角色插画�
 
 ## 下载与版本选择
 
-前往 [v1.2.3 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.3)，选择一种安装包即可。**日常使用推荐 Lite。**
+前往 [v1.2.3 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.3)。**普通 Windows 用户、主要联网使用时推荐 Standard；离线数据包不是运行或联网匹配的必需品。** 选择一种程序即可，源码 ZIP 仅供开发者使用。
 
-| 版本 | 随附内容 | 适合的使用方式 |
-| --- | --- | --- |
-| [Standard](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Standard.exe) | 软件本体，不附带离线条目索引 | 主要联网匹配，希望下载更小 |
-| [Lite](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Lite.exe) | 软件本体＋名称、别名、类型与关联索引 | 本地名称检索与日常条目匹配 |
-| [Full](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Full.exe) | 软件本体＋完整索引，保留更多简介、条目信息与原始资料 | 需要更完整的离线资料 |
+| 版本 | 下载大小 | 随附内容与用途 |
+| --- | ---: | --- |
+| [Windows Electron Standard（推荐）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Standard.exe) | 117.2 MiB | 软件本体；不附离线条目索引，支持联网匹配 |
+| [Windows Electron Full（按需）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Full.exe) | 702.7 MiB | 软件本体＋完整 Bangumi 离线索引；不是额外必装补丁 |
+| [Windows WinUI3 原生版（可选）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-WinUI3-1.2.3-win-x64.zip) | 151.5 MiB | 独立解压版；含字体、壁纸与运行组件，不含 Full 离线索引 |
+| [macOS Electron Full](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/ACG-album-Setup-1.2.3-Full-universal.dmg) | 1271.5 MiB | Apple Silicon / Intel 通用包；当前仅提供含离线索引的 Full |
 
-三版应用功能相同，可覆盖切换并沿用个人资料。Lite 与 Full 的名称覆盖及匹配规则相同，Full 不会额外提高识别准确度。**所有版本均不内置封面图片**，在线封面与资料补全需要网络及相应访问权限。
+Standard 支持本地相册和联网作品/角色匹配、资料与封面补全；Full 是本体加可选离线索引，不是还要另装的资源补丁。Full 数据库本身约 **4.41 GiB**，另需程序和缓存空间；它不包含 Bangumi 封面图片。断网仍可浏览本地文件及已有缓存，但获取新的在线资料需要网络和相应权限。
 
-下载大小见发布页，文件校验值见 [SHA256SUMS.txt](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.3/SHA256SUMS.txt)；安装、切换版本与备份步骤见 [安装说明](docs/INSTALLATION.md)。
+独立“本地资料检索”窗口需要本地索引，Standard 缺包时该窗口不会自动切换到在线搜索；它与导入/详情中的在线匹配不同。Lite 虽是设计支持的精简索引版型，但当前 Release 没有 Lite 附件，不列为现有下载推荐。
+
+WinUI3 是独立原生解压版，不含 Full 索引；当前 ZIP 较大的主要原因是约 103.3 MiB 的 PNG 壁纸、18.5 MiB 的字体及自包含运行组件。完整解压后运行 `Launch-WinUI3.cmd`，个人资料独立保存；完整功能、验收边界、当前大小与 SHA-256 见发布页。Electron 与 WinUI3 的源码包都不是运行依赖，普通用户无需下载。
+
+安装、切换版本与备份步骤见 [安装说明](docs/INSTALLATION.md)；实际可下载文件及最新推荐以发布页为准。切换 Electron 版型前先退出软件、备份资料；普通 Standard 安装器不应当作保留 Full 索引的本体更新包。
 
 ### macOS Full 完整包
 
