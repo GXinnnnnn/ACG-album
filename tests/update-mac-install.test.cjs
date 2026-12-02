@@ -323,6 +323,158 @@ async function fixture(t, changes = {}) {
   return f;
 }
 
+async function helperRuntime(f, { electron = true, missingOriginal = false } = {}) {
+  const source = await nativeFs.readFile(
+    nativePath.join(__dirname, '../src/update-mac-install.cjs'),
+    'utf8'
+  );
+  const filename = '/fixture/parent-source.asar/src/update-mac-install.cjs';
+  const state = { virtualCalls: [], physicalCalls: [], originalRequires: 0 };
+  const runtimeProcess = { ...process, versions: { ...process.versions } };
+  Object.defineProperty(runtimeProcess, 'noAsar', {
+    get: () => false,
+    set() {
+      throw new Error('The importer must never change process.noAsar');
+    }
+  });
+  if (electron) runtimeProcess.versions.electron = '40.10.6';
+  else delete runtimeProcess.versions.electron;
+  const tracked = (target, calls) =>
+    new Proxy(target, {
+      get(object, method) {
+        if (typeof object[method] !== 'function') return object[method];
+        return (...args) => {
+          calls.push([method, ...args]);
+          return object[method](...args);
+        };
+      }
+    });
+  const virtualFs = new Proxy(
+    {},
+    {
+      get(_object, method) {
+        return (...args) => {
+          state.virtualCalls.push([method, ...args]);
+          if (method === 'readFile' && args[0] === filename) return Promise.resolve(source);
+          if (!electron) return f.deps.fileSystem[method](...args);
+          throw new Error(
+            'Unexpected Electron-patched filesystem call: ' + String(method) + ' ' + args[0]
+          );
+        };
+      }
+    }
+  );
+  const module = { exports: {} };
+  require('node:vm').runInNewContext(source, {
+    module,
+    __filename: filename,
+    process: runtimeProcess,
+    Buffer,
+    setTimeout,
+    clearTimeout,
+    console,
+    require(name) {
+      if (name === 'node:fs/promises') return virtualFs;
+      if (name === 'original-fs') {
+        state.originalRequires++;
+        if (missingOriginal) throw new Error('original-fs unavailable');
+        return { promises: tracked(f.deps.fileSystem, state.physicalCalls) };
+      }
+      return require(name);
+    }
+  });
+  const { fileSystem: _injected, ...deps } = f.deps;
+  return { api: module.exports, state, process: runtimeProcess, source, filename, deps };
+}
+
+test('Electron verifyBundle uses the physical default without changing noAsar', async (t) => {
+  const f = await fixture(t);
+  const archive = f.app + '/Contents/Resources/app.asar';
+  await nativeFs.writeFile(f.real(archive), 'synthetic archive marker');
+  const runtime = await helperRuntime(f);
+  await runtime.api.verifyBundle(f.app, '1.1.1', { runCommand: f.deps.runCommand });
+  await runtime.api.assertNoLinkedAncestors(archive);
+  assert.equal(await runtime.api.canonicalizePath(archive), archive);
+  assert.ok(
+    runtime.state.physicalCalls.some(([method, file]) => method === 'lstat' && file === archive)
+  );
+  assert.equal(runtime.state.originalRequires, 1);
+  assert.deepEqual(runtime.state.virtualCalls, []);
+  assert.equal(runtime.process.noAsar, false);
+});
+
+test('ASAR-internal helper source is copied virtually while launcher defaults stay physical', async (t) => {
+  const f = await fixture(t);
+  const runtime = await helperRuntime(f);
+  const result = await runtime.api.launchInstaller(
+    runtime.api.installationPlan(f.opt),
+    runtime.deps
+  );
+  assert.equal(await f.read(result.staging + '/install.cjs'), runtime.source);
+  assert.deepEqual(runtime.state.virtualCalls, [['readFile', runtime.filename, 'utf8']]);
+  assert.ok(runtime.state.physicalCalls.some(([method]) => method === 'writeFile'));
+  assert.equal(runtime.process.noAsar, false);
+  await f.assertPreserved();
+});
+
+for (const rollback of [false, true]) {
+  test(
+    'direct installation keeps the physical default through ' +
+      (rollback ? 'rollback' : 'activation'),
+    async (t) => {
+      const f = await fixture(t);
+      for (const bundle of [f.app, '/fixture/payload/ACG-album.app'])
+        await nativeFs.writeFile(
+          f.real(bundle + '/Contents/Resources/app.asar'),
+          'synthetic archive marker'
+        );
+      const runtime = await helperRuntime(f);
+      if (rollback) f.fail = 'restart';
+      const installation = runtime.api.runInstallation(
+        runtime.api.installationPlan(f.opt),
+        runtime.deps
+      );
+      if (rollback) await assert.rejects(installation, /restart failed/);
+      else await installation;
+      const archives = runtime.state.physicalCalls
+        .filter(([method, file]) => method === 'lstat' && file.endsWith('/app.asar'))
+        .map(([, file]) => file);
+      assert.ok(archives.some((file) => file.includes('acg-album-mount-')));
+      assert.ok(archives.some((file) => file.includes('/incoming.app/')));
+      assert.ok(archives.includes(f.app + '/Contents/Resources/app.asar'));
+      assert.equal(await f.read(f.opt.executable), rollback ? '1.1.1' : '1.1.2');
+      assert.deepEqual(runtime.state.virtualCalls, []);
+      assert.equal(runtime.state.originalRequires, 1);
+      assert.equal(runtime.process.noAsar, false);
+      await f.assertPreserved();
+    }
+  );
+}
+
+test('ordinary Node keeps its filesystem default without requesting original-fs', async (t) => {
+  const f = await fixture(t);
+  const runtime = await helperRuntime(f, { electron: false });
+  await runtime.api.verifyBundle(f.app, '1.1.1', { runCommand: f.deps.runCommand });
+  assert.ok(runtime.state.virtualCalls.length);
+  assert.deepEqual(runtime.state.physicalCalls, []);
+  assert.equal(runtime.state.originalRequires, 0);
+  assert.equal(runtime.process.noAsar, false);
+});
+
+test('Electron original-fs failure cannot silently fall back to patched fs', async (t) => {
+  const f = await fixture(t);
+  await assert.rejects(helperRuntime(f, { missingOriginal: true }), /original-fs unavailable/);
+});
+
+test('explicit filesystem injection remains authoritative inside Electron', async (t) => {
+  const f = await fixture(t);
+  const runtime = await helperRuntime(f);
+  await runtime.api.verifyBundle(f.app, '1.1.1', f.deps);
+  assert.deepEqual(runtime.state.physicalCalls, []);
+  assert.deepEqual(runtime.state.virtualCalls, []);
+  assert.equal(runtime.process.noAsar, false);
+});
+
 const busyDetach = (changes = {}) =>
   Object.assign(new Error('hdiutil detach failed'), {
     code: 16,

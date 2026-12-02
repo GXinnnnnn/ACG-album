@@ -3,7 +3,9 @@
 // Standalone on purpose: this file is copied outside the running .app before it
 // is launched with Electron's Node mode. Never execute a helper from the DMG.
 const path = require('node:path').posix;
-const fs = require('node:fs/promises');
+const virtualFs = require('node:fs/promises');
+// Bundle validation needs physical files, not Electron's cached ASAR directories.
+const fs = process.versions.electron ? require('original-fs').promises : virtualFs;
 const { constants } = require('node:fs');
 const os = require('node:os');
 const { createHash } = require('node:crypto');
@@ -782,7 +784,8 @@ async function launchInstaller(input, options = {}) {
   );
   const script = path.join(staging, 'install.cjs');
   const planFile = path.join(staging, 'plan.json');
-  await fileSystem.writeFile(script, await fs.readFile(__filename, 'utf8'), {
+  // The parent imports this source from inside app.asar; only this read is virtual.
+  await fileSystem.writeFile(script, await virtualFs.readFile(__filename, 'utf8'), {
     flag: 'wx',
     mode: 0o600
   });
