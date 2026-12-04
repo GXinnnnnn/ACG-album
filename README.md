@@ -2,7 +2,7 @@
 
 **给硬盘里的 ACG 收藏，一个想常常打开的相册。**
 
-ACG-album 是一款 Windows 本地相册，适合整理游戏 CG、角色插画、动画截图、设定集和日常照片。沿用现有文件夹结构，把收藏变成封面卡片和连续瀑布流；需要时关联 Bangumi 作品与角色资料，让收藏更好看，也更好找。
+ACG-album 是一款面向 **Windows 与 macOS** 的本地收藏相册，适合整理游戏 CG、角色插画、动画截图、设定集和日常照片。沿用现有文件夹结构，把收藏变成封面卡片和连续瀑布流；通过 Bangumi 关联作品与角色资料，为相册补上名称、简介和封面，让收藏更好看，也更好找。
 
 **当前版本：1.2.5 · Windows x64 / macOS Universal · MIT License**
 
@@ -10,32 +10,31 @@ ACG-album 是一款 Windows 本地相册，适合整理游戏 CG、角色插画�
 
 ## 下载与版本选择
 
-前往 [v1.2.5 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.5)。**普通 Windows 用户、主要联网使用时推荐 Standard；离线数据包不是运行或联网匹配的必需品。** 选择一种程序即可，源码 ZIP 仅供开发者使用。
+**Windows 日常使用推荐 Standard；需要完整本地资料检索时选择 Full。Mac 使用同一个 Universal 完整包，兼容 Apple Silicon 与 Intel。** 点击下表中的文件名即可直接下载，也可以打开 [全部版本与附件](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.5)。
 
-| 版本 | 下载大小 | 随附内容与用途 |
-| --- | ---: | --- |
-| [Windows Electron Standard（推荐）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-Setup-1.2.5-Standard.exe) | 见发布页 | 软件本体；不附离线条目索引，支持联网匹配 |
-| [Windows Electron Full（按需）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-Setup-1.2.5-Full.exe) | 见发布页 | 软件本体＋完整 Bangumi 离线索引；不是额外必装补丁 |
-| [Windows WinUI3 原生版（可选）](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-WinUI3-1.2.5-win-x64.zip) | 见发布页 | 独立解压版；含字体、壁纸与运行组件，不含 Full 离线索引 |
-| [macOS Electron Full](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-Setup-1.2.5-Full-universal.dmg) | 见发布页 | Apple Silicon / Intel 通用包；当前仅提供含离线索引的 Full |
+| 平台与版本 | 安装包／压缩包（点击下载） | 随附内容与使用方式 |
+| --- | --- | --- |
+| 🪟 Windows x64 · Electron Standard | [ACG-album-Setup-1.2.5-Standard.exe](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-Setup-1.2.5-Standard.exe) | 本地相册、联网匹配与资料补全；离线资料库可按需下载 |
+| 🪟 Windows x64 · Electron Full | [ACG-album-Setup-1.2.5-Full.exe](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-Setup-1.2.5-Full.exe) | 软件本体与完整 Bangumi 离线资料库，一次安装 |
+| 🍎 macOS · Electron Full | [ACG-album-Setup-1.2.5-Full-universal.dmg](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-Setup-1.2.5-Full-universal.dmg) | Apple Silicon／Intel 通用，附完整离线资料库 |
+| 🪟 Windows x64 · WinUI3 原生版 | [ACG-album-WinUI3-1.2.5-win-x64.zip](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-WinUI3-1.2.5-win-x64.zip) | 独立原生应用，完整解压后启动；离线资料库可按需下载 |
 
-Standard 支持本地相册和联网作品/角色匹配、资料与封面补全；Full 是本体加可选离线索引，不是还要另装的资源补丁。Full 数据库本身约 **4.41 GiB**，另需程序和缓存空间；它不包含 Bangumi 封面图片。断网仍可浏览本地文件及已有缓存，但获取新的在线资料需要网络和相应权限。
+Standard 与 Full 提供相同的 Electron 相册功能，区别在于是否随附离线资料库。浏览本地收藏、联网匹配作品与角色都可直接使用 Standard；独立的「本地资料检索」需要离线资料库，可在「偏好设置 → 应用 → 补全离线资源包」中下载。离线资料不包含在线封面图片，获取封面仍需网络及相应访问权限。
 
-独立“本地资料检索”窗口需要本地索引，Standard 缺包时该窗口不会自动切换到在线搜索；它与导入/详情中的在线匹配不同。Lite 虽是设计支持的精简索引版型，但当前 Release 没有 Lite 附件，不列为现有下载推荐。
+WinUI3 与 Electron 分别保存个人资料，功能范围与使用说明见[发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.5)。安装、切换版本和备份方式见[安装说明](docs/INSTALLATION.md)。
 
-WinUI3 是独立原生解压版，不含 Full 索引。完整解压后运行 `Launch-WinUI3.cmd`，个人资料独立保存；完整功能、验收边界、当前大小与 SHA-256 见发布页。Electron 与 WinUI3 的源码包都不是运行依赖，普通用户无需下载。
+### 源码下载
 
-安装、切换版本与备份步骤见 [安装说明](docs/INSTALLATION.md)；实际可下载文件及最新推荐以发布页为准。切换 Electron 版型前先退出软件、备份资料；普通 Standard 安装器不应当作保留 Full 索引的本体更新包。
+| 对应程序 | 完整源码包（点击下载） |
+| --- | --- |
+| Windows／macOS Electron | [ACG-album-1.2.5-full-software-source.zip](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-1.2.5-full-software-source.zip) |
+| Windows WinUI3 | [ACG-album-WinUI3-1.2.5-source.zip](https://github.com/GXinnnnnn/ACG-album/releases/download/v1.2.5/ACG-album-WinUI3-1.2.5-source.zip) |
 
-### macOS Full 完整包
-
-Mac 分发约定为单一完整包 `ACG-album-Setup-1.2.5-Full-universal.dmg`，同一包面向 Apple Silicon 与 Intel，部署目标为 **macOS 12**。附件可用性、文件大小、SHA-256 与验收范围，以 [v1.2.5 发布页](https://github.com/GXinnnnnn/ACG-album/releases/tag/v1.2.5) 的实际附件及同一 DMG 的原生双架构报告为准；部署目标不等于已在 macOS 12 真机验收。
-
-完整包须随附 Full 离线索引、两种架构的 Sharp / libvips、HEIC / HEIF WASM 解码资源及对应源码和许可，并保留思源黑体与 OFL。Mac 采用原生 Command 快捷键与 Dock 行为（卡片尺寸使用 Command＋滚轮），个人资料默认保存在 `Documents/ACG-album`，不会默认迁移 Windows 资料库；Token 使用 Electron `safeStorage` 调用系统安全存储。Mac 从「偏好设置 → 应用 → 应用更新」手动检查，下载并校验对应 Full DMG 后自动退出、替换应用并重新打开；安装目录不可写或校验失败时显示错误并提供发布页入口，不执行 Windows NSIS 事务。
-
-Mac 应用使用 ad-hoc 签名，没有 Developer ID 签名且未经过 Apple 公证（notarization），DMG 本身不签名。核对来源与摘要后，若首次打开被系统拦截，可在「系统设置 → 隐私与安全性」允许打开，或使用系统右键「打开」；不建议关闭 Gatekeeper。安装、资料备份和验收范围见 [安装说明](docs/INSTALLATION.md#macos-full-完整包)。
+源码包供开发、构建和研究使用；日常使用选择上方的安装包或原生应用压缩包即可。
 
 ## 主要功能
+
+以下介绍以 Windows／macOS Electron 版为主，围绕本地收藏的浏览、资料整理、媒体查看和个性化展开。
 
 ### 相册与浏览
 
@@ -51,7 +50,7 @@ Mac 应用使用 ad-hoc 签名，没有 Developer ID 签名且未经过 Apple �
 - **手动整理优先**：可重新选择作品或角色条目，填写自定义角色名称与简介。单项关联先保存，封面和详情后台补全，后续刷新保留人工设置。
 - **封面自由调整**：使用 Bangumi 封面、角色立绘或自选本地图片，拖动位置、缩放构图，也可恢复自动封面；只改变显示参数，不裁切原图。
 - **封面确认**：成功关联后自动确认，也可逐项确认或批量确认当前目录的直接子文件夹，方便筛出尚未整理的内容。
-- **独立资料检索**：分别查询作品、人物／团体和角色，按作品类型或所属作品 ID 缩小范围，查看可用摘要并打开官方条目。Lite／Full 提供本地索引，检索页也可进入资料库补全下载。
+- **本地资料检索**：使用离线资料库查询作品、人物／团体和角色，按作品类型或所属作品 ID 缩小范围，查看摘要并打开官方条目；缺少资料库时可进入补全下载。
 
 ### 图片、动画与视频
 
@@ -81,10 +80,16 @@ Mac 应用使用 ad-hoc 签名，没有 Developer ID 签名且未经过 Apple �
 3. 浏览已经出现的相册。需要修正资料、封面或磁盘名称时，右键相应卡片选择操作。
 4. 在「偏好设置」调整外观、个人资料、Bangumi Token 和缓存位置；来源失联时使用重新连接或重新匹配入口。
 
+## 安装与版本说明
+
+- **Windows Electron**：运行所选安装器，按提示完成安装。切换 Standard／Full 前先正常退出并备份资料；希望保留完整离线资料库时请选择 Full。从 1.2.4 Full 首次升级到 1.2.5 时，请从发布页手动下载 Full 并覆盖原安装目录，详见[安装说明](docs/INSTALLATION.md)。
+- **macOS Electron**：打开 DMG，将应用复制到「应用程序」后启动。同一包适用于 Apple Silicon 与 Intel，采用 Command 快捷键与 Dock 行为，卡片尺寸使用 Command＋滚轮调节。个人资料默认保存在 `Documents/ACG-album`。应用尚未经过 Apple 公证，首次打开如被拦截，可核对来源后按[Mac 安装说明](docs/INSTALLATION.md#macos-full-完整包)处理；构建目标为 macOS 12，系统兼容与验收范围见发布页。
+- **Windows WinUI3**：将 ZIP 完整解压到可写目录，运行 `Launch-WinUI3.cmd`。字体、壁纸和运行组件随程序提供，离线资料库通过应用内补全入口下载；应用本体更新使用发布页的完整压缩包。
+
 ## 数据与使用说明
 
 - **本地保存**：资料库、设置、收藏和人工整理保存在本机，实际路径可在「缓存与资料库」中查看。浏览、索引与封面调整不改写原件；主动重命名会修改磁盘名称，编辑结果另存副本。
-- **按需联网**：Bangumi 匹配发送检索词或条目 ID，并下载资料与封面。公开条目通常可匿名查询；受限资料可能需要在「作品简介」中配置自己的 Access Token，可访问范围由账号权限决定。Token 在 Windows 本机加密保存。
+- **按需联网**：Bangumi 匹配发送检索词或条目 ID，并下载资料与封面。公开条目通常可匿名查询；受限资料可能需要在「作品简介」中配置自己的 Access Token，可访问范围由账号权限决定。Token 通过 Windows／macOS 系统安全存储加密保存。
 - **离线与备份**：离线可浏览已索引内容及现有缓存；打开原图、播放和编辑仍需源文件可用。备份前正常退出，复制完整实际资料目录，原始图片、视频和另存缓存需分别备份。
 - **格式边界**：APNG 可查看原动画，编辑仅支持静态帧；兼容预览可能取静帧。大图、特殊编码、HDR 和宽色域存在兼容与资源限制，编辑副本为 SDR sRGB 并移除 EXIF／GPS；详见 [媒体兼容说明](docs/MEDIA_COMPATIBILITY.md)。
 
